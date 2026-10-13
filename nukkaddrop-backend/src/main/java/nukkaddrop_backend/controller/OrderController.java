@@ -10,6 +10,9 @@ import nukkaddrop_backend.service.OrderService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import nukkaddrop_backend.entity.Product;
+import nukkaddrop_backend.repository.ProductRepository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -20,15 +23,18 @@ public class OrderController {
     private final OrderRepository orderRepository;
     private final OrderService orderService;
     private final UserRepository userRepository;
+    private final ProductRepository productRepository;
 
     public OrderController(
             OrderRepository orderRepository,
             OrderService orderService,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            ProductRepository productRepository) {
 
         this.orderRepository = orderRepository;
         this.orderService = orderService;
         this.userRepository = userRepository;
+        this.productRepository=productRepository;
     }
 
     // GET ALL ORDERS
@@ -243,6 +249,7 @@ public class OrderController {
 
     // UPDATE ORDER STATUS
     @PutMapping("/{id}/status")
+    @Transactional
     public ResponseEntity<?> updateOrderStatus(
             @PathVariable Long id,
             @RequestParam Order.OrderStatus status,
@@ -340,12 +347,30 @@ public class OrderController {
                     );
         }
 
+        if (status == Order.OrderStatus.CANCELLED) {
+
+            for (var item : order.getItems()) {
+
+                Product product = item.getProduct();
+
+                if (product != null) {
+                    product.setProductStock(
+                            product.getProductStock() + item.getQuantity()
+                    );
+
+                    productRepository.save(product);
+                }
+            }
+        }
+
         order.setStatus(status);
 
         return ResponseEntity.ok(
                 orderRepository.save(order)
         );
     }
+
+
 
     // ASSIGN DELIVERY PARTNER
     @PutMapping("/{orderId}/delivery-partner/{deliveryPartnerId}")
