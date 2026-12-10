@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.service;
 
 import jakarta.transaction.Transactional;
@@ -13,6 +14,9 @@ import nukkaddrop_backend.repository.OrderRepository;
 import nukkaddrop_backend.repository.ProductRepository;
 import nukkaddrop_backend.repository.UserRepository;
 import org.springframework.stereotype.Service;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @Service
 public class OrderService {
@@ -39,7 +43,8 @@ public class OrderService {
             OrderRequest request,
             User shopkeeper) {
 
-        if (shopkeeper == null) {
+        // 1. Validate request and shopkeeper.
+        if (request == null || shopkeeper == null) {
             return null;
         }
 
@@ -47,6 +52,11 @@ public class OrderService {
             return null;
         }
 
+        if (request.getBusinessId() == null) {
+            return null;
+        }
+
+        // 2. Find business.
         Business business = businessRepository
                 .findById(request.getBusinessId())
                 .orElse(null);
@@ -55,19 +65,19 @@ public class OrderService {
             return null;
         }
 
-        /*
-         * Shopkeeper must be associated with this business.
-         */
-        if (!business.getShopkeepers().contains(shopkeeper)) {
+        // 3. Verify shopkeeper belongs to this business.
+        if (business.getShopkeepers() == null ||
+                !business.getShopkeepers().contains(shopkeeper)) {
             return null;
         }
 
+        // 4. Validate order items.
         if (request.getItems() == null ||
                 request.getItems().isEmpty()) {
-
             return null;
         }
 
+        // 5. Prepare order.
         Order order = new Order();
 
         order.setBusiness(business);
@@ -76,7 +86,24 @@ public class OrderService {
 
         double totalAmount = 0.0;
 
+        // Store unique products and their combined quantities.
+        Map<Long, Product> productsMap = new LinkedHashMap<>();
+        Map<Long, Integer> quantityMap = new LinkedHashMap<>();
+
+        // 6. First pass: validate items and calculate quantities.
         for (OrderItemRequest itemRequest : request.getItems()) {
+
+            if (itemRequest == null ||
+                    itemRequest.getProductId() == null ||
+                    itemRequest.getQuantity() == null) {
+                return null;
+            }
+
+            Integer quantity = itemRequest.getQuantity();
+
+            if (quantity <= 0) {
+                return null;
+            }
 
             Product product = productRepository
                     .findById(itemRequest.getProductId())
@@ -86,34 +113,49 @@ public class OrderService {
                 return null;
             }
 
-            /*
-             * Product must belong to the selected business.
-             */
+            // Product must belong to the selected business.
             if (product.getBusiness() == null ||
-                    !product.getBusiness()
-                            .getId()
-                            .equals(business.getId())) {
-
+                    product.getBusiness().getId() == null ||
+                    !product.getBusiness().getId().equals(business.getId())) {
                 return null;
             }
 
-            Integer quantity = itemRequest.getQuantity();
-
-            if (quantity == null || quantity <= 0) {
+            // Validate product price.
+            if (product.getProductPrice() == null ||
+                    !Double.isFinite(product.getProductPrice()) ||
+                    product.getProductPrice() < 0) {
                 return null;
             }
 
-            if (product.getProductStock() < quantity) {
+            Long productId = product.getId();
+
+            if (productId == null) {
                 return null;
             }
 
-            /*
-             * Price comes from the database.
-             * Client cannot choose the price.
-             */
-            double itemTotal =
-                    product.getProductPrice() * quantity;
+            // Combine duplicate product quantities.
+            int totalQuantity = quantityMap.getOrDefault(productId, 0);
 
+            if (quantity > Integer.MAX_VALUE - totalQuantity) {
+                return null;
+            }
+
+            totalQuantity += quantity;
+
+            quantityMap.put(productId, totalQuantity);
+            productsMap.put(productId, product);
+
+            // Calculate price using database value.
+            double itemTotal = product.getProductPrice() * quantity;
+
+            if (!Double.isFinite(itemTotal) ||
+                    !Double.isFinite(totalAmount + itemTotal)) {
+                return null;
+            }
+
+            totalAmount += itemTotal;
+
+            // Create individual order item.
             OrderItem orderItem = new OrderItem();
 
             orderItem.setProduct(product);
@@ -122,19 +164,32 @@ public class OrderService {
             orderItem.setOrder(order);
 
             order.getItems().add(orderItem);
+        }
 
-            totalAmount += itemTotal;
+        // 7. Second pass: validate combined stock.
+        for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
 
-            /*
-             * Deduct stock.
-             */
+            Product product = productsMap.get(entry.getKey());
+
+            if (product.getProductStock() == null ||
+                    product.getProductStock() < entry.getValue()) {
+                return null;
+            }
+        }
+
+        // 8. Third pass: deduct stock after all validations pass.
+        for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
+
+            Product product = productsMap.get(entry.getKey());
+
             product.setProductStock(
-                    product.getProductStock() - quantity
+                    product.getProductStock() - entry.getValue()
             );
 
             productRepository.save(product);
         }
 
+        // 9. Save order.
         order.setTotalAmount(totalAmount);
 
         return orderRepository.save(order);
