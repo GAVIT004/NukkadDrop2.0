@@ -1,9 +1,13 @@
+
 package nukkaddrop_backend.security;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import nukkaddrop_backend.entity.User;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -30,50 +34,80 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             FilterChain filterChain)
             throws ServletException, IOException {
 
-        String authHeader = request.getHeader("Authorization");
+        String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
 
-        if (authHeader == null ||
-                !authHeader.startsWith("Bearer ")) {
-
+        // No token: continue. Spring Security protects restricted endpoints.
+        if (authHeader == null || authHeader.isBlank()) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        String token = authHeader.substring(7);
-
-        if (!jwtService.isTokenValid(token)) {
-
-            filterChain.doFilter(request, response);
+        // Reject unsupported or malformed Authorization headers.
+        if (!authHeader.startsWith("Bearer ")) {
+            sendUnauthorized(response);
             return;
         }
 
-        if (SecurityContextHolder
-                .getContext()
-                .getAuthentication() == null) {
+        String token = authHeader.substring(7).trim();
 
-            String email = jwtService.extractEmail(token);
-            String role = jwtService.extractRole(token);
+        if (token.isEmpty() || !jwtService.isTokenValid(token)) {
+            sendUnauthorized(response);
+            return;
+        }
 
-            SimpleGrantedAuthority authority =
-                    new SimpleGrantedAuthority("ROLE_" + role);
+        try {
+            if (SecurityContextHolder.getContext().getAuthentication() == null) {
 
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(
-                            email,
-                            null,
-                            Collections.singletonList(authority)
-                    );
+                String email = jwtService.extractEmail(token);
+                String role = jwtService.extractRole(token);
 
-            authentication.setDetails(
-                    new WebAuthenticationDetailsSource()
-                            .buildDetails(request)
-            );
+                if (email == null || email.isBlank()
+                        || role == null || role.isBlank()) {
+                    sendUnauthorized(response);
+                    return;
+                }
 
-            SecurityContextHolder
-                    .getContext()
-                    .setAuthentication(authentication);
+                // Accept only roles defined by the application.
+                User.Role userRole = User.Role.valueOf(role);
+
+                SimpleGrantedAuthority authority =
+                        new SimpleGrantedAuthority("ROLE_" + userRole.name());
+
+                UsernamePasswordAuthenticationToken authentication =
+                        new UsernamePasswordAuthenticationToken(
+                                email,
+                                null,
+                                Collections.singletonList(authority)
+                        );
+
+                authentication.setDetails(
+                        new WebAuthenticationDetailsSource()
+                                .buildDetails(request)
+                );
+
+                SecurityContextHolder.getContext()
+                        .setAuthentication(authentication);
+            }
+
+        } catch (Exception e) {
+            SecurityContextHolder.clearContext();
+            sendUnauthorized(response);
+            return;
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private void sendUnauthorized(HttpServletResponse response)
+            throws IOException {
+
+        SecurityContextHolder.clearContext();
+
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+
+        response.getWriter().write(
+                "{\"error\":\"Unauthorized - Invalid or expired JWT token\"}"
+        );
     }
 }

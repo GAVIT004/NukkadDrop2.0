@@ -9,5 +9,4 @@ public class NukkaddropBackendApplication {
 	public static void main(String[] args) {
 		SpringApplication.run(NukkaddropBackendApplication.class, args);
 	}
-
 }
