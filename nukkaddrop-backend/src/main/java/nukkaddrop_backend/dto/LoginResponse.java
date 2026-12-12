@@ -1,13 +1,11 @@
 package nukkaddrop_backend.dto;
 
-import nukkaddrop_backend.entity.User;
-
 public class LoginResponse {
 
     private String token;
-    private User user;
+    private UserResponse user;
 
-    public LoginResponse(String token, User user) {
+    public LoginResponse(String token, UserResponse user) {
         this.token = token;
         this.user = user;
     }
@@ -16,7 +14,7 @@ public class LoginResponse {
         return token;
     }
 
-    public User getUser() {
+    public UserResponse getUser() {
         return user;
     }
 }
