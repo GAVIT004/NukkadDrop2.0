@@ -1,6 +1,8 @@
+
 package nukkaddrop_backend.controller;
 
 import nukkaddrop_backend.dto.OrderRequest;
+import nukkaddrop_backend.dto.ProductResponse;
 import nukkaddrop_backend.entity.Business;
 import nukkaddrop_backend.entity.Order;
 import nukkaddrop_backend.entity.Product;
@@ -10,6 +12,7 @@ import nukkaddrop_backend.repository.UserRepository;
 import nukkaddrop_backend.service.OrderService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -50,18 +53,16 @@ public class ShopkeeperController {
 
         if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
             return ResponseEntity.status(403)
-                    .body(
-                            "Forbidden - only SHOPKEEPER can access this endpoint"
-                    );
+                    .body("Forbidden - only SHOPKEEPER can access this endpoint");
         }
 
-        List<Business> businesses =
-                shopkeeper.getBusinesses();
+        List<Business> businesses = shopkeeper.getBusinesses();
 
         return ResponseEntity.ok(businesses);
     }
 
-    // GET PRODUCTS OF MY BUSINESS
+    // GET ACTIVE PRODUCTS OF MY BUSINESS
+    @Transactional(readOnly = true)
     @GetMapping("/businesses/{businessId}/products")
     public ResponseEntity<?> getBusinessProducts(
             @PathVariable Long businessId,
@@ -80,31 +81,29 @@ public class ShopkeeperController {
 
         if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
             return ResponseEntity.status(403)
-                    .body(
-                            "Forbidden - only SHOPKEEPER can access business products"
-                    );
+                    .body("Forbidden - only SHOPKEEPER can access business products");
         }
 
         boolean associatedWithBusiness =
                 shopkeeper.getBusinesses()
                         .stream()
-                        .anyMatch(
-                                business ->
-                                        business.getId()
-                                                .equals(businessId)
+                        .anyMatch(business ->
+                                business.getId().equals(businessId)
                         );
 
         if (!associatedWithBusiness) {
             return ResponseEntity.status(403)
-                    .body(
-                            "Forbidden - you are not associated with this business"
-                    );
+                    .body("Forbidden - you are not associated with this business");
         }
 
         List<Product> products =
-                productRepository.findByBusinessId(businessId);
+                productRepository.findByBusinessIdAndActiveTrue(businessId);
 
-        return ResponseEntity.ok(products);
+        List<ProductResponse> response = products.stream()
+                .map(ProductResponse::new)
+                .toList();
+
+        return ResponseEntity.ok(response);
     }
 
     // CREATE ORDER
@@ -126,22 +125,17 @@ public class ShopkeeperController {
 
         if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
             return ResponseEntity.status(403)
-                    .body(
-                            "Forbidden - only SHOPKEEPER can create orders"
-                    );
+                    .body("Forbidden - only SHOPKEEPER can create orders");
         }
 
-        Order order =
-                orderService.createOrder(
-                        request,
-                        shopkeeper
-                );
+        Order order = orderService.createOrder(
+                request,
+                shopkeeper
+        );
 
         if (order == null) {
             return ResponseEntity.status(400)
-                    .body(
-                            "Unable to create order - verify business, shopkeeper association, products, quantities and stock"
-                    );
+                    .body("Unable to create order - verify business, shopkeeper association, products, quantities and stock");
         }
 
         return ResponseEntity.ok(order);

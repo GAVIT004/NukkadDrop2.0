@@ -1,5 +1,9 @@
+
 package nukkaddrop_backend.controller;
 
+import jakarta.validation.Valid;
+import nukkaddrop_backend.dto.ProductRequest;
+import nukkaddrop_backend.dto.ProductResponse;
 import nukkaddrop_backend.entity.Business;
 import nukkaddrop_backend.entity.Product;
 import nukkaddrop_backend.entity.User;
@@ -30,30 +34,33 @@ public class ProductController {
         this.userRepository = userRepository;
     }
 
+    // GET ALL ACTIVE PRODUCTS
     @GetMapping
-    public List<Product> getAllProducts() {
-        return productRepository.findAll();
+    public List<ProductResponse> getAllProducts() {
+
+        return productRepository.findByActiveTrue()
+                .stream()
+                .map(ProductResponse::new)
+                .toList();
     }
 
+    // GET ACTIVE PRODUCT BY ID
     @GetMapping("/{id}")
-    public ResponseEntity<?> getProductById(
+    public ResponseEntity<ProductResponse> getProductById(
             @PathVariable Long id) {
 
-        Product product = productRepository
-                .findById(id)
-                .orElse(null);
-
-        if (product == null) {
-            return ResponseEntity.notFound().build();
-        }
-
-        return ResponseEntity.ok(product);
+        return productRepository.findById(id)
+                .filter(Product::isActive)
+                .map(ProductResponse::new)
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
     }
 
+    // CREATE PRODUCT
     @PostMapping
     public ResponseEntity<?> createProduct(
             @RequestParam Long businessId,
-            @RequestBody Product product,
+            @Valid @RequestBody ProductRequest request,
             Authentication authentication) {
 
         String email = authentication.getName();
@@ -81,25 +88,32 @@ public class ProductController {
         }
 
         if (business.getOwner() == null ||
-                !business.getOwner().getId()
-                        .equals(loggedInUser.getId())) {
+                !business.getOwner().getId().equals(loggedInUser.getId())) {
 
             return ResponseEntity.status(403)
                     .body("Forbidden - you can only create products for your own businesses");
         }
 
+        Product product = new Product();
+
+        product.setProductName(request.getProductName());
+        product.setProductDescription(request.getProductDescription());
+        product.setProductPrice(request.getProductPrice());
+        product.setProductStock(request.getProductStock());
+        product.setProductCategory(request.getProductCategory());
         product.setBusiness(business);
+        product.setActive(true);
 
-        Product savedProduct =
-                productRepository.save(product);
+        Product savedProduct = productRepository.save(product);
 
-        return ResponseEntity.ok(savedProduct);
+        return ResponseEntity.ok(new ProductResponse(savedProduct));
     }
 
+    // UPDATE PRODUCT
     @PutMapping("/{id}")
     public ResponseEntity<?> updateProduct(
             @PathVariable Long id,
-            @RequestBody Product updatedProduct,
+            @Valid @RequestBody ProductRequest request,
             Authentication authentication) {
 
         String email = authentication.getName();
@@ -130,39 +144,82 @@ public class ProductController {
 
         if (business == null ||
                 business.getOwner() == null ||
-                !business.getOwner().getId()
-                        .equals(loggedInUser.getId())) {
+                !business.getOwner().getId().equals(loggedInUser.getId())) {
 
             return ResponseEntity.status(403)
                     .body("Forbidden - you can only update products from your own businesses");
         }
 
-        product.setProductName(
-                updatedProduct.getProductName()
-        );
+        if (!product.isActive()) {
+            return ResponseEntity.badRequest()
+                    .body("Cannot update an inactive product");
+        }
 
-        product.setProductPrice(
-                updatedProduct.getProductPrice()
-        );
+        product.setProductName(request.getProductName());
+        product.setProductDescription(request.getProductDescription());
+        product.setProductPrice(request.getProductPrice());
+        product.setProductStock(request.getProductStock());
+        product.setProductCategory(request.getProductCategory());
 
-        product.setProductDescription(
-                updatedProduct.getProductDescription()
-        );
+        Product savedProduct = productRepository.save(product);
 
-        product.setProductCategory(
-                updatedProduct.getProductCategory()
-        );
-
-        product.setProductStock(
-                updatedProduct.getProductStock()
-        );
-
-        Product savedProduct =
-                productRepository.save(product);
-
-        return ResponseEntity.ok(savedProduct);
+        return ResponseEntity.ok(new ProductResponse(savedProduct));
     }
 
+
+    // REACTIVATE PRODUCT
+    @PutMapping("/{id}/reactivate")
+    public ResponseEntity<?> reactivateProduct(
+            @PathVariable Long id,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
+            return ResponseEntity.status(403)
+                    .body("Forbidden - only BUSINESS_OWNER can reactivate products");
+        }
+
+        Product product = productRepository
+                .findById(id)
+                .orElse(null);
+
+        if (product == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        Business business = product.getBusiness();
+
+        if (business == null ||
+                business.getOwner() == null ||
+                !business.getOwner().getId().equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body("Forbidden - you can only reactivate products from your own businesses");
+        }
+
+        if (product.isActive()) {
+            return ResponseEntity.ok("Product is already active");
+        }
+
+        product.setActive(true);
+
+        Product savedProduct = productRepository.save(product);
+
+        return ResponseEntity.ok(new ProductResponse(savedProduct));
+    }
+
+
+    // SOFT DELETE PRODUCT
     @DeleteMapping("/{id}")
     public ResponseEntity<?> deleteProduct(
             @PathVariable Long id,
@@ -196,17 +253,20 @@ public class ProductController {
 
         if (business == null ||
                 business.getOwner() == null ||
-                !business.getOwner().getId()
-                        .equals(loggedInUser.getId())) {
+                !business.getOwner().getId().equals(loggedInUser.getId())) {
 
             return ResponseEntity.status(403)
                     .body("Forbidden - you can only delete products from your own businesses");
         }
 
-        productRepository.delete(product);
+        if (!product.isActive()) {
+            return ResponseEntity.ok("Product is already inactive");
+        }
 
-        return ResponseEntity.ok(
-                "Product deleted successfully"
-        );
+        // Soft delete: preserve product and order history.
+        product.setActive(false);
+        productRepository.save(product);
+
+        return ResponseEntity.ok("Product deactivated successfully");
     }
 }

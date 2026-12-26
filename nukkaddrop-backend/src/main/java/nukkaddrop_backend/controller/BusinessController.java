@@ -6,6 +6,7 @@ import nukkaddrop_backend.repository.BusinessRepository;
 import nukkaddrop_backend.repository.UserRepository;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -163,6 +164,7 @@ public class BusinessController {
         );
     }
 
+    @Transactional
     @PostMapping("/{businessId}/shopkeepers/{shopkeeperId}")
     public ResponseEntity<?> addShopkeeper(
             @PathVariable Long businessId,

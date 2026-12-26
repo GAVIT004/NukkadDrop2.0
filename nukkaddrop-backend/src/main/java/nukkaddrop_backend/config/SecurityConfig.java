@@ -1,20 +1,22 @@
+
 package nukkaddrop_backend.config;
 
 import jakarta.servlet.http.HttpServletResponse;
 
 import nukkaddrop_backend.security.JwtAuthenticationFilter;
+
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 
 @Configuration
 @EnableWebSecurity
@@ -22,7 +24,8 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
     }
 
@@ -31,12 +34,28 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 
+    // Disable automatic servlet registration.
+    // JWT filter will run only inside Spring Security.
+    @Bean
+    public FilterRegistrationBean<JwtAuthenticationFilter>
+    jwtAuthenticationFilterRegistration() {
+
+        FilterRegistrationBean<JwtAuthenticationFilter> registration =
+                new FilterRegistrationBean<>();
+
+        registration.setFilter(jwtAuthenticationFilter);
+        registration.setEnabled(false);
+
+        return registration;
+    }
+
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http) throws Exception {
 
         http
-                .csrf(csrf -> csrf.disable()).formLogin(AbstractHttpConfigurer::disable)
+                .csrf(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
 
                 .sessionManagement(session ->
@@ -53,29 +72,30 @@ public class SecurityConfig {
                                 "/api/auth/login"
                         ).permitAll()
 
-                        // Public registration (controller blocks ADMIN)
+                        // Public registration
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/users"
                         ).permitAll()
 
-                        // Only Admin can list or delete users
+                        // Only Admin can list users
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/users"
                         ).hasRole("ADMIN")
 
+                        // Only Admin can delete users
                         .requestMatchers(
                                 HttpMethod.DELETE,
                                 "/api/users/**"
                         ).hasRole("ADMIN")
 
-                        // Individual user access is checked in UserController
+                        // Other user endpoints require authentication
                         .requestMatchers(
                                 "/api/users/**"
                         ).authenticated()
 
-                        // All other endpoints require authentication
+                        // All remaining endpoints require authentication
                         .anyRequest().authenticated()
                 )
 
@@ -83,6 +103,7 @@ public class SecurityConfig {
 
                         .authenticationEntryPoint(
                                 (request, response, authException) -> {
+
                                     response.setStatus(
                                             HttpServletResponse.SC_UNAUTHORIZED
                                     );
@@ -97,6 +118,7 @@ public class SecurityConfig {
 
                         .accessDeniedHandler(
                                 (request, response, accessDeniedException) -> {
+
                                     response.setStatus(
                                             HttpServletResponse.SC_FORBIDDEN
                                     );
