@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.entity;
 
 import jakarta.persistence.*;
@@ -15,6 +16,10 @@ public class Product {
     private Double productPrice;
     private Integer productStock;
     private String productCategory;
+
+    // Product availability / soft deletion
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean active = true;
 
     @ManyToOne
     @JoinColumn(name = "business_id")
@@ -66,6 +71,14 @@ public class Product {
 
     public void setProductCategory(String productCategory) {
         this.productCategory = productCategory;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
     }
 
     public Business getBusiness() {

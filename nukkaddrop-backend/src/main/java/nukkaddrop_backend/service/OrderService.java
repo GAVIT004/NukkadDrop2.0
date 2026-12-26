@@ -67,7 +67,11 @@ public class OrderService {
 
         // 3. Verify shopkeeper belongs to this business.
         if (business.getShopkeepers() == null ||
-                !business.getShopkeepers().contains(shopkeeper)) {
+                business.getShopkeepers().stream()
+                        .noneMatch(assignedShopkeeper ->
+                                assignedShopkeeper.getId() != null &&
+                                        assignedShopkeeper.getId()
+                                                .equals(shopkeeper.getId()))) {
             return null;
         }
 
@@ -106,10 +110,15 @@ public class OrderService {
             }
 
             Product product = productRepository
-                    .findById(itemRequest.getProductId())
+                    .findByIdForUpdate(itemRequest.getProductId())
                     .orElse(null);
 
             if (product == null) {
+                return null;
+            }
+
+            // Inactive products cannot be ordered.
+            if (!product.isActive()) {
                 return null;
             }
 
