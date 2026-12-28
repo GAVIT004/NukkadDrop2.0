@@ -2,6 +2,7 @@
 package nukkaddrop_backend.controller;
 
 import nukkaddrop_backend.dto.OrderRequest;
+import nukkaddrop_backend.dto.OrderResponse;
 import nukkaddrop_backend.dto.ProductResponse;
 import nukkaddrop_backend.entity.Business;
 import nukkaddrop_backend.entity.Order;
@@ -10,6 +11,7 @@ import nukkaddrop_backend.entity.User;
 import nukkaddrop_backend.repository.ProductRepository;
 import nukkaddrop_backend.repository.UserRepository;
 import nukkaddrop_backend.service.OrderService;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,7 +37,8 @@ public class ShopkeeperController {
         this.orderService = orderService;
     }
 
-    // GET MY BUSINESSES
+    // GET MY ACTIVE BUSINESSES
+    @Transactional(readOnly = true)
     @GetMapping("/businesses")
     public ResponseEntity<?> getMyBusinesses(
             Authentication authentication) {
@@ -56,12 +59,15 @@ public class ShopkeeperController {
                     .body("Forbidden - only SHOPKEEPER can access this endpoint");
         }
 
-        List<Business> businesses = shopkeeper.getBusinesses();
+        List<Business> businesses = shopkeeper.getBusinesses()
+                .stream()
+                .filter(Business::isActive)
+                .toList();
 
         return ResponseEntity.ok(businesses);
     }
 
-    // GET ACTIVE PRODUCTS OF MY BUSINESS
+    // GET ACTIVE PRODUCTS OF MY ACTIVE BUSINESS
     @Transactional(readOnly = true)
     @GetMapping("/businesses/{businessId}/products")
     public ResponseEntity<?> getBusinessProducts(
@@ -84,16 +90,20 @@ public class ShopkeeperController {
                     .body("Forbidden - only SHOPKEEPER can access business products");
         }
 
-        boolean associatedWithBusiness =
-                shopkeeper.getBusinesses()
-                        .stream()
-                        .anyMatch(business ->
-                                business.getId().equals(businessId)
-                        );
+        Business business = shopkeeper.getBusinesses()
+                .stream()
+                .filter(item -> item.getId().equals(businessId))
+                .findFirst()
+                .orElse(null);
 
-        if (!associatedWithBusiness) {
+        if (business == null) {
             return ResponseEntity.status(403)
                     .body("Forbidden - you are not associated with this business");
+        }
+
+        if (!business.isActive()) {
+            return ResponseEntity.badRequest()
+                    .body("This business is currently inactive");
         }
 
         List<Product> products =
@@ -107,6 +117,7 @@ public class ShopkeeperController {
     }
 
     // CREATE ORDER
+    @Transactional
     @PostMapping("/orders")
     public ResponseEntity<?> createOrder(
             @RequestBody OrderRequest request,
@@ -134,10 +145,10 @@ public class ShopkeeperController {
         );
 
         if (order == null) {
-            return ResponseEntity.status(400)
+            return ResponseEntity.badRequest()
                     .body("Unable to create order - verify business, shopkeeper association, products, quantities and stock");
         }
 
-        return ResponseEntity.ok(order);
+        return ResponseEntity.ok(new OrderResponse(order));
     }
 }

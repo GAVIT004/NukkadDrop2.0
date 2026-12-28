@@ -29,6 +29,9 @@ public class User {
     @JsonIgnore
     private List<Business> businesses = new ArrayList<>();
 
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean active = true;
+
     public enum Role {
         BUSINESS_OWNER,
         SHOPKEEPER,
@@ -82,5 +85,13 @@ public class User {
 
     public void setBusinesses(List<Business> businesses) {
         this.businesses = businesses;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
     }
 }

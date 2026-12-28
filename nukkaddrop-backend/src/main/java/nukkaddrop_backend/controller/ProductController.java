@@ -34,11 +34,12 @@ public class ProductController {
         this.userRepository = userRepository;
     }
 
-    // GET ALL ACTIVE PRODUCTS
+    // GET ALL ACTIVE PRODUCTS FROM ACTIVE BUSINESSES
     @GetMapping
     public List<ProductResponse> getAllProducts() {
 
-        return productRepository.findByActiveTrue()
+        return productRepository
+                .findByActiveTrueAndBusiness_ActiveTrue()
                 .stream()
                 .map(ProductResponse::new)
                 .toList();
@@ -51,6 +52,9 @@ public class ProductController {
 
         return productRepository.findById(id)
                 .filter(Product::isActive)
+                .filter(product ->
+                        product.getBusiness() != null &&
+                                product.getBusiness().isActive())
                 .map(ProductResponse::new)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
@@ -92,6 +96,11 @@ public class ProductController {
 
             return ResponseEntity.status(403)
                     .body("Forbidden - you can only create products for your own businesses");
+        }
+
+        if (!business.isActive()) {
+            return ResponseEntity.badRequest()
+                    .body("Cannot create products for an inactive business");
         }
 
         Product product = new Product();
@@ -150,6 +159,11 @@ public class ProductController {
                     .body("Forbidden - you can only update products from your own businesses");
         }
 
+        if (!business.isActive()) {
+            return ResponseEntity.badRequest()
+                    .body("Cannot update products of an inactive business");
+        }
+
         if (!product.isActive()) {
             return ResponseEntity.badRequest()
                     .body("Cannot update an inactive product");
@@ -165,7 +179,6 @@ public class ProductController {
 
         return ResponseEntity.ok(new ProductResponse(savedProduct));
     }
-
 
     // REACTIVATE PRODUCT
     @PutMapping("/{id}/reactivate")
@@ -207,6 +220,11 @@ public class ProductController {
                     .body("Forbidden - you can only reactivate products from your own businesses");
         }
 
+        if (!business.isActive()) {
+            return ResponseEntity.badRequest()
+                    .body("Cannot reactivate a product belonging to an inactive business");
+        }
+
         if (product.isActive()) {
             return ResponseEntity.ok("Product is already active");
         }
@@ -217,7 +235,6 @@ public class ProductController {
 
         return ResponseEntity.ok(new ProductResponse(savedProduct));
     }
-
 
     // SOFT DELETE PRODUCT
     @DeleteMapping("/{id}")
@@ -263,7 +280,6 @@ public class ProductController {
             return ResponseEntity.ok("Product is already inactive");
         }
 
-        // Soft delete: preserve product and order history.
         product.setActive(false);
         productRepository.save(product);
 

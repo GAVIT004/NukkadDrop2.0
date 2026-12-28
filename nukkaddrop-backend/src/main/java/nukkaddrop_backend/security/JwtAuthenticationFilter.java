@@ -6,6 +6,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import nukkaddrop_backend.entity.User;
+import nukkaddrop_backend.repository.UserRepository;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -23,9 +24,14 @@ import java.util.Collections;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
+    private final UserRepository userRepository;
 
-    public JwtAuthenticationFilter(JwtService jwtService) {
+    public JwtAuthenticationFilter(
+            JwtService jwtService,
+            UserRepository userRepository) {
+
         this.jwtService = jwtService;
+        this.userRepository = userRepository;
     }
 
     @Override
@@ -40,14 +46,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         // Continue if no token is provided.
         if (authHeader == null || authHeader.isBlank()) {
-            System.out.println("JWT DEBUG: No token received.");
             filterChain.doFilter(request, response);
             return;
         }
 
         // Validate Bearer format.
         if (!authHeader.startsWith("Bearer ")) {
-            System.out.println("JWT DEBUG: Invalid authorization format.");
             sendUnauthorized(response);
             return;
         }
@@ -55,17 +59,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = authHeader.substring(7).trim();
 
         if (token.isEmpty()) {
-            System.out.println("JWT DEBUG: Empty token.");
             sendUnauthorized(response);
             return;
         }
 
         try {
-            boolean valid = jwtService.isTokenValid(token);
 
-            System.out.println("JWT token valid: " + valid);
-
-            if (!valid) {
+            // Validate JWT.
+            if (!jwtService.isTokenValid(token)) {
                 sendUnauthorized(response);
                 return;
             }
@@ -74,19 +75,30 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     .getAuthentication() == null) {
 
                 String email = jwtService.extractEmail(token);
-                String role = jwtService.extractRole(token);
 
-                if (email == null || email.isBlank()
-                        || role == null || role.isBlank()) {
-
-                    System.out.println(
-                            "JWT DEBUG: Email or role missing.");
-
+                if (email == null || email.isBlank()) {
                     sendUnauthorized(response);
                     return;
                 }
 
-                User.Role userRole = User.Role.valueOf(role);
+                // Fetch the current account from the database.
+                User user = userRepository.findByEmail(email)
+                        .filter(User::isActive)
+                        .orElse(null);
+
+                // Reject deleted or deactivated accounts.
+                if (user == null) {
+                    sendUnauthorized(response);
+                    return;
+                }
+
+                // Use the current database role, not the JWT role.
+                User.Role userRole = user.getRole();
+
+                if (userRole == null) {
+                    sendUnauthorized(response);
+                    return;
+                }
 
                 SimpleGrantedAuthority authority =
                         new SimpleGrantedAuthority(
@@ -108,27 +120,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 context.setAuthentication(authentication);
 
                 SecurityContextHolder.setContext(context);
-
-                System.out.println(
-                        "JWT DEBUG: Authentication successfully set.");
-                System.out.println("Authenticated email: " + email);
-                System.out.println("Authenticated role: "
-                        + userRole.name());
             }
 
         } catch (Exception e) {
-
-            System.out.println("JWT DEBUG: Authentication failed.");
-            System.out.println("Exception: "
-                    + e.getClass().getSimpleName());
 
             SecurityContextHolder.clearContext();
 
             sendUnauthorized(response);
             return;
         }
-
-        System.out.println("========== JWT DEBUG END ==========\n");
 
         filterChain.doFilter(request, response);
     }

@@ -17,6 +17,9 @@ public class Business {
     private String businessAddress;
     private String businessType;
 
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean active = true;
+
     @ManyToOne
     @JoinColumn(name = "owner_id")
     private User owner;
@@ -84,5 +87,13 @@ public class Business {
 
     public void setShopkeepers(List<User> shopkeepers) {
         this.shopkeepers = shopkeepers;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
     }
 }

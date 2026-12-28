@@ -18,6 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -305,18 +307,67 @@ public class OrderController {
         // RESTORE STOCK WHEN ORDER IS CANCELLED
         if (status == Order.OrderStatus.CANCELLED) {
 
+            // Collect quantities by product ID.
+            // TreeMap keeps product IDs sorted to reduce deadlock risk.
+            Map<Long, Long> quantitiesToRestore = new TreeMap<>();
+
             for (var item : order.getItems()) {
 
-                Product product = item.getProduct();
+                if (item == null ||
+                        item.getProduct() == null ||
+                        item.getProduct().getId() == null ||
+                        item.getQuantity() == null ||
+                        item.getQuantity() <= 0) {
 
-                if (product != null) {
-
-                    product.setProductStock(
-                            product.getProductStock() + item.getQuantity()
-                    );
-
-                    productRepository.save(product);
+                    return ResponseEntity.badRequest()
+                            .body("Unable to cancel order due to invalid order items");
                 }
+
+                Long productId = item.getProduct().getId();
+
+                quantitiesToRestore.merge(
+                        productId,
+                        item.getQuantity().longValue(),
+                        Long::sum
+                );
+            }
+
+            // Lock and validate every product before changing any stock.
+            Map<Long, Product> lockedProducts = new TreeMap<>();
+
+            for (var entry : quantitiesToRestore.entrySet()) {
+
+                Product product = productRepository
+                        .findByIdForUpdate(entry.getKey())
+                        .orElse(null);
+
+                if (product == null || product.getProductStock() == null) {
+                    return ResponseEntity.badRequest()
+                            .body("Unable to restore stock for a missing or invalid product");
+                }
+
+                long restoredStock =
+                        product.getProductStock().longValue() + entry.getValue();
+
+                if (restoredStock > Integer.MAX_VALUE) {
+                    return ResponseEntity.badRequest()
+                            .body("Stock restoration would exceed the maximum allowed stock");
+                }
+
+                lockedProducts.put(entry.getKey(), product);
+            }
+
+            // All products are valid and locked. Restore stock now.
+            for (var entry : quantitiesToRestore.entrySet()) {
+
+                Product product = lockedProducts.get(entry.getKey());
+
+                int restoredStock = (int) (
+                        product.getProductStock().longValue() + entry.getValue()
+                );
+
+                product.setProductStock(restoredStock);
+                productRepository.save(product);
             }
         }
 

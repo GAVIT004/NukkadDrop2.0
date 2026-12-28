@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.controller;
 
 import nukkaddrop_backend.entity.Business;
@@ -9,6 +10,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @RestController
@@ -26,11 +28,13 @@ public class BusinessController {
         this.userRepository = userRepository;
     }
 
+    // Get all active businesses
     @GetMapping
     public List<Business> getAllBusinesses() {
-        return businessRepository.findAll();
+        return businessRepository.findByActiveTrue();
     }
 
+    // Create a new business
     @PostMapping
     public ResponseEntity<?> createBusiness(
             @RequestBody Business business,
@@ -52,7 +56,11 @@ public class BusinessController {
                     .body("Forbidden - only BUSINESS_OWNER can create businesses");
         }
 
+        // Prevent client-controlled ID and shopkeeper associations
+        business.setId(null);
         business.setOwner(owner);
+        business.setShopkeepers(new ArrayList<>());
+        business.setActive(true);
 
         Business savedBusiness =
                 businessRepository.save(business);
@@ -60,6 +68,7 @@ public class BusinessController {
         return ResponseEntity.ok(savedBusiness);
     }
 
+    // Update an existing active business
     @PutMapping("/{id}")
     public ResponseEntity<?> updateBusiness(
             @PathVariable Long id,
@@ -98,6 +107,11 @@ public class BusinessController {
                     .body("Forbidden - you can only update your own businesses");
         }
 
+        if (!business.isActive()) {
+            return ResponseEntity.status(400)
+                    .body("Cannot update an inactive business");
+        }
+
         business.setBusinessName(
                 updatedBusiness.getBusinessName()
         );
@@ -120,6 +134,7 @@ public class BusinessController {
         return ResponseEntity.ok(savedBusiness);
     }
 
+    // Deactivate a business instead of physically deleting it
     @DeleteMapping("/{id}")
     public ResponseEntity<?> deleteBusiness(
             @PathVariable Long id,
@@ -138,7 +153,7 @@ public class BusinessController {
 
         if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
             return ResponseEntity.status(403)
-                    .body("Forbidden - only BUSINESS_OWNER can delete businesses");
+                    .body("Forbidden - only BUSINESS_OWNER can deactivate businesses");
         }
 
         Business business = businessRepository
@@ -154,16 +169,74 @@ public class BusinessController {
                         .equals(loggedInUser.getId())) {
 
             return ResponseEntity.status(403)
-                    .body("Forbidden - you can only delete your own businesses");
+                    .body("Forbidden - you can only deactivate your own businesses");
         }
 
-        businessRepository.delete(business);
+        if (!business.isActive()) {
+            return ResponseEntity.status(400)
+                    .body("Business is already inactive");
+        }
+
+        business.setActive(false);
+        businessRepository.save(business);
 
         return ResponseEntity.ok(
-                "Business deleted successfully"
+                "Business deactivated successfully"
         );
     }
 
+    // Reactivate a previously deactivated business
+    @PutMapping("/{id}/reactivate")
+    public ResponseEntity<?> reactivateBusiness(
+            @PathVariable Long id,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
+            return ResponseEntity.status(403)
+                    .body("Forbidden - only BUSINESS_OWNER can reactivate businesses");
+        }
+
+        Business business = businessRepository
+                .findById(id)
+                .orElse(null);
+
+        if (business == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (business.getOwner() == null ||
+                !business.getOwner().getId()
+                        .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body("Forbidden - you can only reactivate your own businesses");
+        }
+
+        if (business.isActive()) {
+            return ResponseEntity.status(400)
+                    .body("Business is already active");
+        }
+
+        business.setActive(true);
+        businessRepository.save(business);
+
+        return ResponseEntity.ok(
+                "Business reactivated successfully"
+        );
+    }
+
+    // Add a shopkeeper to an active business
     @Transactional
     @PostMapping("/{businessId}/shopkeepers/{shopkeeperId}")
     public ResponseEntity<?> addShopkeeper(
@@ -201,6 +274,11 @@ public class BusinessController {
 
             return ResponseEntity.status(403)
                     .body("Forbidden - you can only manage shopkeepers for your own businesses");
+        }
+
+        if (!business.isActive()) {
+            return ResponseEntity.status(400)
+                    .body("Cannot add shopkeepers to an inactive business");
         }
 
         User shopkeeper = userRepository

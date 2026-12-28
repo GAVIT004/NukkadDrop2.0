@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.controller;
 
 import nukkaddrop_backend.dto.RegistrationRequest;
@@ -8,8 +9,8 @@ import nukkaddrop_backend.repository.UserRepository;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -29,7 +30,18 @@ public class UserController {
         this.passwordEncoder = passwordEncoder;
     }
 
-    // Public registration for non-admin users
+    // Check whether the authenticated user is an Admin.
+    private boolean isAdmin(Authentication authentication) {
+
+        return authentication != null &&
+                authentication.getAuthorities()
+                        .stream()
+                        .anyMatch(authority ->
+                                authority.getAuthority()
+                                        .equals("ROLE_ADMIN"));
+    }
+
+    // Public registration for non-admin users.
     @PostMapping
     public ResponseEntity<?> registerUser(
             @RequestBody RegistrationRequest request) {
@@ -51,7 +63,9 @@ public class UserController {
                     .body("Public ADMIN registration is not allowed");
         }
 
-        String email = request.getEmail().trim().toLowerCase();
+        String email = request.getEmail()
+                .trim()
+                .toLowerCase();
 
         if (userRepository.findByEmail(email).isPresent()) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
@@ -59,12 +73,14 @@ public class UserController {
         }
 
         User user = new User();
+
         user.setName(request.getName().trim());
         user.setEmail(email);
         user.setPassword(
                 passwordEncoder.encode(request.getPassword())
         );
         user.setRole(request.getRole());
+        user.setActive(true);
 
         User savedUser = userRepository.save(user);
 
@@ -72,17 +88,25 @@ public class UserController {
                 .body(new UserResponse(savedUser));
     }
 
-    // Admin can list all users
+    // Admin can list all users, including inactive accounts.
     @GetMapping
-    public List<UserResponse> getAllUsers() {
+    public ResponseEntity<?> getAllUsers(
+            Authentication authentication) {
 
-        return userRepository.findAll()
+        if (!isAdmin(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body("Only Admin can view all users");
+        }
+
+        List<UserResponse> users = userRepository.findAll()
                 .stream()
                 .map(UserResponse::new)
                 .toList();
+
+        return ResponseEntity.ok(users);
     }
 
-    // Admin or the account owner can view a user
+    // Admin or account owner can view a user.
     @GetMapping("/{id}")
     public ResponseEntity<?> getUserById(
             @PathVariable Long id,
@@ -91,43 +115,43 @@ public class UserController {
         return userRepository.findById(id)
                 .map(user -> {
 
-                    boolean isAdmin = authentication.getAuthorities()
-                            .stream()
-                            .anyMatch(authority ->
-                                    authority.getAuthority()
-                                            .equals("ROLE_ADMIN"));
+                    boolean admin = isAdmin(authentication);
 
-                    boolean isOwner = user.getEmail()
-                            .equalsIgnoreCase(authentication.getName());
+                    boolean owner = authentication != null &&
+                            user.getEmail().equalsIgnoreCase(
+                                    authentication.getName());
 
-                    if (!isAdmin && !isOwner) {
+                    if (!admin && !owner) {
                         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                                 .body("You cannot access this user");
                     }
 
-                    return ResponseEntity.ok(new UserResponse(user));
+                    return ResponseEntity.ok(
+                            new UserResponse(user));
                 })
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
-    // Users can update their own profile, not their role
+    // Users can update their own profile, but not their role or status.
     @PutMapping("/{id}")
     public ResponseEntity<?> updateUser(
             @PathVariable Long id,
             @RequestBody UserUpdateRequest request,
             Authentication authentication) {
 
-        return userRepository.findById(id)
+        return userRepository.findByIdAndActiveTrue(id)
                 .map(user -> {
 
-                    if (!user.getEmail().equalsIgnoreCase(
-                            authentication.getName())) {
+                    if (authentication == null ||
+                            !user.getEmail().equalsIgnoreCase(
+                                    authentication.getName())) {
 
                         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                                 .body("You can only update your own profile");
                     }
 
                     if (request.getName() != null) {
+
                         if (request.getName().isBlank()) {
                             return ResponseEntity.badRequest()
                                     .body("Name cannot be blank");
@@ -137,13 +161,15 @@ public class UserController {
                     }
 
                     if (request.getEmail() != null) {
+
                         if (request.getEmail().isBlank()) {
                             return ResponseEntity.badRequest()
                                     .body("Email cannot be blank");
                         }
 
                         String newEmail = request.getEmail()
-                                .trim().toLowerCase();
+                                .trim()
+                                .toLowerCase();
 
                         if (!newEmail.equalsIgnoreCase(user.getEmail()) &&
                                 userRepository.findByEmail(newEmail).isPresent()) {
@@ -164,27 +190,101 @@ public class UserController {
                         }
 
                         user.setPassword(
-                                passwordEncoder.encode(request.getPassword())
+                                passwordEncoder.encode(
+                                        request.getPassword())
                         );
                     }
 
                     User updatedUser = userRepository.save(user);
 
-                    return ResponseEntity.ok(new UserResponse(updatedUser));
+                    return ResponseEntity.ok(
+                            new UserResponse(updatedUser));
                 })
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
-    // Only Admin can delete users
-    @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteUser(@PathVariable Long id) {
+    // Admin-only account deactivation.
+    @PutMapping("/{id}/deactivate")
+    public ResponseEntity<?> deactivateUser(
+            @PathVariable Long id,
+            Authentication authentication) {
 
-        if (!userRepository.existsById(id)) {
+        if (!isAdmin(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body("Only Admin can deactivate users");
+        }
+
+        User user = userRepository.findById(id).orElse(null);
+
+        if (user == null) {
             return ResponseEntity.notFound().build();
         }
 
-        userRepository.deleteById(id);
+        if (!user.isActive()) {
+            return ResponseEntity.badRequest()
+                    .body("User is already inactive");
+        }
 
-        return ResponseEntity.ok("User deleted successfully");
+        // Prevent an Admin from deactivating their own account.
+        if (user.getEmail().equalsIgnoreCase(
+                authentication.getName())) {
+
+            return ResponseEntity.badRequest()
+                    .body("You cannot deactivate your own account");
+        }
+
+        // Never deactivate the last active Admin.
+        if (user.getRole() == User.Role.ADMIN &&
+                userRepository.countByRoleAndActiveTrue(
+                        User.Role.ADMIN) <= 1) {
+
+            return ResponseEntity.badRequest()
+                    .body("Cannot deactivate the last active Admin");
+        }
+
+        user.setActive(false);
+
+        User savedUser = userRepository.save(user);
+
+        return ResponseEntity.ok(new UserResponse(savedUser));
+    }
+
+    // Admin-only account reactivation.
+    @PutMapping("/{id}/reactivate")
+    public ResponseEntity<?> reactivateUser(
+            @PathVariable Long id,
+            Authentication authentication) {
+
+        if (!isAdmin(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body("Only Admin can reactivate users");
+        }
+
+        User user = userRepository.findById(id).orElse(null);
+
+        if (user == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (user.isActive()) {
+            return ResponseEntity.badRequest()
+                    .body("User is already active");
+        }
+
+        user.setActive(true);
+
+        User savedUser = userRepository.save(user);
+
+        return ResponseEntity.ok(new UserResponse(savedUser));
+    }
+
+    // Keep the old DELETE endpoint for compatibility.
+    // It now performs soft deactivation instead of physical deletion.
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> deleteUser(
+            @PathVariable Long id,
+            Authentication authentication) {
+
+        return deactivateUser(id, authentication);
     }
 }

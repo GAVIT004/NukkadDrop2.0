@@ -15,19 +15,26 @@ import java.util.Optional;
 @Repository
 public interface ProductRepository extends JpaRepository<Product, Long> {
 
-    // Find all products belonging to a business.
+    // All products belonging to a business
     List<Product> findByBusinessId(Long businessId);
 
-    // Find only active products belonging to a business.
+    // Active products belonging to a business
     List<Product> findByBusinessIdAndActiveTrue(Long businessId);
 
-    // Find all active products.
+    // Active products belonging to active businesses
+    List<Product> findByActiveTrueAndBusiness_ActiveTrue();
+
+    // Find all active products
     List<Product> findByActiveTrue();
 
-    // Lock product row during order creation to prevent overselling.
+    // Lock product row during order creation
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Product p WHERE p.id = :productId")
     Optional<Product> findByIdForUpdate(
             @Param("productId") Long productId
     );
+
+    long countByActiveTrue();
+
+    long countByActiveTrueAndBusiness_ActiveTrue();
 }

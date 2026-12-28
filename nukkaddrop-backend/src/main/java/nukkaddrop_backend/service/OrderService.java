@@ -65,7 +65,12 @@ public class OrderService {
             return null;
         }
 
-        // 3. Verify shopkeeper belongs to this business.
+        // 3. Inactive businesses cannot accept new orders.
+        if (!business.isActive()) {
+            return null;
+        }
+
+        // 4. Verify shopkeeper belongs to this business.
         if (business.getShopkeepers() == null ||
                 business.getShopkeepers().stream()
                         .noneMatch(assignedShopkeeper ->
@@ -75,13 +80,13 @@ public class OrderService {
             return null;
         }
 
-        // 4. Validate order items.
+        // 5. Validate order items.
         if (request.getItems() == null ||
                 request.getItems().isEmpty()) {
             return null;
         }
 
-        // 5. Prepare order.
+        // 6. Prepare order.
         Order order = new Order();
 
         order.setBusiness(business);
@@ -94,7 +99,7 @@ public class OrderService {
         Map<Long, Product> productsMap = new LinkedHashMap<>();
         Map<Long, Integer> quantityMap = new LinkedHashMap<>();
 
-        // 6. First pass: validate items and calculate quantities.
+        // 7. First pass: validate items and calculate quantities.
         for (OrderItemRequest itemRequest : request.getItems()) {
 
             if (itemRequest == null ||
@@ -126,6 +131,11 @@ public class OrderService {
             if (product.getBusiness() == null ||
                     product.getBusiness().getId() == null ||
                     !product.getBusiness().getId().equals(business.getId())) {
+                return null;
+            }
+
+            // Product's business must also be active.
+            if (!product.getBusiness().isActive()) {
                 return null;
             }
 
@@ -175,7 +185,7 @@ public class OrderService {
             order.getItems().add(orderItem);
         }
 
-        // 7. Second pass: validate combined stock.
+        // 8. Second pass: validate combined stock.
         for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
 
             Product product = productsMap.get(entry.getKey());
@@ -186,7 +196,7 @@ public class OrderService {
             }
         }
 
-        // 8. Third pass: deduct stock after all validations pass.
+        // 9. Third pass: deduct stock after all validations pass.
         for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
 
             Product product = productsMap.get(entry.getKey());
@@ -198,7 +208,7 @@ public class OrderService {
             productRepository.save(product);
         }
 
-        // 9. Save order.
+        // 10. Save order.
         order.setTotalAmount(totalAmount);
 
         return orderRepository.save(order);

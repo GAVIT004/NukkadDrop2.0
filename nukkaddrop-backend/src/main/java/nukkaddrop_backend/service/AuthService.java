@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.service;
 
 import nukkaddrop_backend.entity.User;
@@ -28,10 +29,12 @@ public class AuthService {
         User user = userRepository.findByEmail(email)
                 .orElse(null);
 
-        if (user == null) {
+        // Reject missing or deactivated accounts.
+        if (user == null || !user.isActive()) {
             return null;
         }
 
+        // Verify password.
         if (!passwordEncoder.matches(
                 password,
                 user.getPassword())) {
