@@ -40,11 +40,11 @@ public class OrderController {
         this.productRepository = productRepository;
     }
 
-    // GET ALL ORDERS
+
+    // GET ALL ORDERS - ROLE BASED
     @Transactional(readOnly = true)
     @GetMapping
-    public ResponseEntity<?> getAllOrders(
-            Authentication authentication) {
+    public ResponseEntity<?> getAllOrders(Authentication authentication) {
 
         String email = authentication.getName();
 
@@ -53,76 +53,46 @@ public class OrderController {
                 .orElse(null);
 
         if (loggedInUser == null) {
-            return ResponseEntity.status(401)
-                    .body("Unauthorized");
+            return ResponseEntity.status(401).body("Unauthorized");
         }
 
-        List<Order> allOrders = orderRepository.findAll();
+        List<Order> orders;
 
-        if (loggedInUser.getRole() == User.Role.ADMIN) {
-            return ResponseEntity.ok(
-                    allOrders.stream()
-                            .map(OrderResponse::new)
-                            .toList()
-            );
+        switch (loggedInUser.getRole()) {
+
+            case ADMIN:
+                orders = orderRepository.findAll();
+                break;
+
+            case BUSINESS_OWNER:
+                orders = orderRepository.findByBusiness_Owner_Id(
+                        loggedInUser.getId()
+                );
+                break;
+
+            case SHOPKEEPER:
+                orders = orderRepository.findByShopkeeperId(
+                        loggedInUser.getId()
+                );
+                break;
+
+            case DELIVERY_PARTNER:
+                orders = orderRepository.findByDeliveryPartnerId(
+                        loggedInUser.getId()
+                );
+                break;
+
+            default:
+                return ResponseEntity.status(403).body("Forbidden");
         }
 
-        if (loggedInUser.getRole() == User.Role.BUSINESS_OWNER) {
-
-            List<Order> ownerOrders = allOrders.stream()
-                    .filter(order ->
-                            order.getBusiness() != null &&
-                                    order.getBusiness().getOwner() != null &&
-                                    order.getBusiness().getOwner()
-                                            .getId()
-                                            .equals(loggedInUser.getId())
-                    )
-                    .toList();
-
-            return ResponseEntity.ok(
-                    ownerOrders.stream()
-                            .map(OrderResponse::new)
-                            .toList()
-            );
-        }
-
-        if (loggedInUser.getRole() == User.Role.SHOPKEEPER) {
-
-            List<Order> shopkeeperOrders = allOrders.stream()
-                    .filter(order ->
-                            order.getShopkeeper() != null &&
-                                    order.getShopkeeper().getId()
-                                            .equals(loggedInUser.getId())
-                    )
-                    .toList();
-
-            return ResponseEntity.ok(
-                    shopkeeperOrders.stream()
-                            .map(OrderResponse::new)
-                            .toList()
-            );
-        }
-
-        if (loggedInUser.getRole() == User.Role.DELIVERY_PARTNER) {
-
-            List<Order> deliveryOrders = allOrders.stream()
-                    .filter(order ->
-                            order.getDeliveryPartner() != null &&
-                                    order.getDeliveryPartner().getId()
-                                            .equals(loggedInUser.getId())
-                    )
-                    .toList();
-
-            return ResponseEntity.ok(
-                    deliveryOrders.stream()
-                            .map(OrderResponse::new)
-                            .toList()
-            );
-        }
-
-        return ResponseEntity.status(403)
-                .body("Forbidden");
+        return ResponseEntity.ok(
+                orders.stream()
+                        .map(OrderResponse::new)
+                        .toList()
+        );
     }
+
 
     // GET ORDER BY ID
     @Transactional(readOnly = true)
