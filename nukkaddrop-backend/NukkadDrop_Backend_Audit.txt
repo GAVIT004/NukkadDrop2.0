@@ -1,0 +1,2540 @@
+﻿
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\NukkaddropBackendApplication.java ==========
+package nukkaddrop_backend;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class NukkaddropBackendApplication {
+
+	public static void main(String[] args) {
+		SpringApplication.run(NukkaddropBackendApplication.class, args);
+	}
+
+}
+
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\controller\AuthController.java ==========
+package nukkaddrop_backend.controller;
+
+import nukkaddrop_backend.dto.LoginRequest;
+import nukkaddrop_backend.dto.LoginResponse;
+import nukkaddrop_backend.entity.User;
+import nukkaddrop_backend.service.AuthService;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/auth")
+public class AuthController {
+
+    private final AuthService authService;
+
+    public AuthController(AuthService authService) {
+        this.authService = authService;
+    }
+
+    @PostMapping("/login")
+    public ResponseEntity<?> login(
+            @RequestBody LoginRequest request) {
+
+        User user = authService.authenticate(
+                request.getEmail(),
+                request.getPassword()
+        );
+
+        // Invalid credentials
+        if (user == null) {
+
+            return ResponseEntity
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .body("Invalid email or password");
+        }
+
+        // Generate JWT
+        String token = authService.generateToken(user);
+
+        // Return token + user
+        return ResponseEntity.ok(
+                new LoginResponse(token, user)
+        );
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\controller\BusinessController.java ==========
+package nukkaddrop_backend.controller;
+
+import nukkaddrop_backend.entity.Business;
+import nukkaddrop_backend.entity.User;
+import nukkaddrop_backend.repository.BusinessRepository;
+import nukkaddrop_backend.repository.UserRepository;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/businesses")
+public class BusinessController {
+
+    private final BusinessRepository businessRepository;
+    private final UserRepository userRepository;
+
+    public BusinessController(
+            BusinessRepository businessRepository,
+            UserRepository userRepository) {
+
+        this.businessRepository = businessRepository;
+        this.userRepository = userRepository;
+    }
+
+    @GetMapping
+    public List<Business> getAllBusinesses() {
+        return businessRepository.findAll();
+    }
+
+    @PostMapping
+    public ResponseEntity<?> createBusiness(
+            @RequestBody Business business,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User owner = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (owner == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (owner.getRole() != User.Role.BUSINESS_OWNER) {
+            return ResponseEntity.status(403)
+                    .body("Forbidden - only BUSINESS_OWNER can create businesses");
+        }
+
+        business.setOwner(owner);
+
+        Business savedBusiness =
+                businessRepository.save(business);
+
+        return ResponseEntity.ok(savedBusiness);
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<?> updateBusiness(
+            @PathVariable Long id,
+            @RequestBody Business updatedBusiness,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
+            return ResponseEntity.status(403)
+                    .body("Forbidden - only BUSINESS_OWNER can update businesses");
+        }
+
+        Business business = businessRepository
+                .findById(id)
+                .orElse(null);
+
+        if (business == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (business.getOwner() == null ||
+                !business.getOwner().getId()
+                        .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body("Forbidden - you can only update your own businesses");
+        }
+
+        business.setBusinessName(
+                updatedBusiness.getBusinessName()
+        );
+
+        business.setBusinessAddress(
+                updatedBusiness.getBusinessAddress()
+        );
+
+        business.setBusinessPhone(
+                updatedBusiness.getBusinessPhone()
+        );
+
+        business.setBusinessType(
+                updatedBusiness.getBusinessType()
+        );
+
+        Business savedBusiness =
+                businessRepository.save(business);
+
+        return ResponseEntity.ok(savedBusiness);
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> deleteBusiness(
+            @PathVariable Long id,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
+            return ResponseEntity.status(403)
+                    .body("Forbidden - only BUSINESS_OWNER can delete businesses");
+        }
+
+        Business business = businessRepository
+                .findById(id)
+                .orElse(null);
+
+        if (business == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (business.getOwner() == null ||
+                !business.getOwner().getId()
+                        .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body("Forbidden - you can only delete your own businesses");
+        }
+
+        businessRepository.delete(business);
+
+        return ResponseEntity.ok(
+                "Business deleted successfully"
+        );
+    }
+
+    @PostMapping("/{businessId}/shopkeepers/{shopkeeperId}")
+    public ResponseEntity<?> addShopkeeper(
+            @PathVariable Long businessId,
+            @PathVariable Long shopkeeperId,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
+            return ResponseEntity.status(403)
+                    .body("Forbidden - only BUSINESS_OWNER can add shopkeepers");
+        }
+
+        Business business = businessRepository
+                .findById(businessId)
+                .orElse(null);
+
+        if (business == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (business.getOwner() == null ||
+                !business.getOwner().getId()
+                        .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body("Forbidden - you can only manage shopkeepers for your own businesses");
+        }
+
+        User shopkeeper = userRepository
+                .findById(shopkeeperId)
+                .orElse(null);
+
+        if (shopkeeper == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
+            return ResponseEntity.status(400)
+                    .body("Selected user is not a SHOPKEEPER");
+        }
+
+        if (business.getShopkeepers().contains(shopkeeper)) {
+            return ResponseEntity.status(400)
+                    .body("Shopkeeper is already associated with this business");
+        }
+
+        business.getShopkeepers().add(shopkeeper);
+
+        Business savedBusiness =
+                businessRepository.save(business);
+
+        return ResponseEntity.ok(savedBusiness);
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\controller\OrderController.java ==========
+package nukkaddrop_backend.controller;
+
+import nukkaddrop_backend.dto.OrderRequest;
+import nukkaddrop_backend.entity.Business;
+import nukkaddrop_backend.entity.Order;
+import nukkaddrop_backend.entity.User;
+import nukkaddrop_backend.repository.OrderRepository;
+import nukkaddrop_backend.repository.UserRepository;
+import nukkaddrop_backend.service.OrderService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+import nukkaddrop_backend.entity.Product;
+import nukkaddrop_backend.repository.ProductRepository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/orders")
+public class OrderController {
+
+    private final OrderRepository orderRepository;
+    private final OrderService orderService;
+    private final UserRepository userRepository;
+    private final ProductRepository productRepository;
+
+    public OrderController(
+            OrderRepository orderRepository,
+            OrderService orderService,
+            UserRepository userRepository,
+            ProductRepository productRepository) {
+
+        this.orderRepository = orderRepository;
+        this.orderService = orderService;
+        this.userRepository = userRepository;
+        this.productRepository=productRepository;
+    }
+
+    // GET ALL ORDERS
+    @GetMapping
+    public ResponseEntity<?> getAllOrders(
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        List<Order> allOrders =
+                orderRepository.findAll();
+
+        if (loggedInUser.getRole() == User.Role.ADMIN) {
+            return ResponseEntity.ok(allOrders);
+        }
+
+        if (loggedInUser.getRole()
+                == User.Role.BUSINESS_OWNER) {
+
+            List<Order> ownerOrders =
+                    allOrders.stream()
+                            .filter(order ->
+                                    order.getBusiness() != null &&
+                                            order.getBusiness().getOwner() != null &&
+                                            order.getBusiness()
+                                                    .getOwner()
+                                                    .getId()
+                                                    .equals(
+                                                            loggedInUser.getId()
+                                                    )
+                            )
+                            .toList();
+
+            return ResponseEntity.ok(ownerOrders);
+        }
+
+        if (loggedInUser.getRole()
+                == User.Role.SHOPKEEPER) {
+
+            List<Order> shopkeeperOrders =
+                    allOrders.stream()
+                            .filter(order ->
+                                    order.getShopkeeper() != null &&
+                                            order.getShopkeeper()
+                                                    .getId()
+                                                    .equals(
+                                                            loggedInUser.getId()
+                                                    )
+                            )
+                            .toList();
+
+            return ResponseEntity.ok(shopkeeperOrders);
+        }
+
+        if (loggedInUser.getRole()
+                == User.Role.DELIVERY_PARTNER) {
+
+            List<Order> deliveryOrders =
+                    allOrders.stream()
+                            .filter(order ->
+                                    order.getDeliveryPartner() != null &&
+                                            order.getDeliveryPartner()
+                                                    .getId()
+                                                    .equals(
+                                                            loggedInUser.getId()
+                                                    )
+                            )
+                            .toList();
+
+            return ResponseEntity.ok(deliveryOrders);
+        }
+
+        return ResponseEntity.status(403)
+                .body("Forbidden");
+    }
+
+    // GET ORDER BY ID
+    @GetMapping("/{id}")
+    public ResponseEntity<?> getOrderById(
+            @PathVariable Long id,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        Order order = orderRepository
+                .findById(id)
+                .orElse(null);
+
+        if (order == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (loggedInUser.getRole() == User.Role.ADMIN) {
+            return ResponseEntity.ok(order);
+        }
+
+        if (loggedInUser.getRole()
+                == User.Role.BUSINESS_OWNER) {
+
+            if (order.getBusiness() != null &&
+                    order.getBusiness().getOwner() != null &&
+                    order.getBusiness()
+                            .getOwner()
+                            .getId()
+                            .equals(loggedInUser.getId())) {
+
+                return ResponseEntity.ok(order);
+            }
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - you can only view orders belonging to your own business"
+                    );
+        }
+
+        if (loggedInUser.getRole()
+                == User.Role.SHOPKEEPER) {
+
+            if (order.getShopkeeper() != null &&
+                    order.getShopkeeper()
+                            .getId()
+                            .equals(loggedInUser.getId())) {
+
+                return ResponseEntity.ok(order);
+            }
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - you can only view your own orders"
+                    );
+        }
+
+        if (loggedInUser.getRole()
+                == User.Role.DELIVERY_PARTNER) {
+
+            if (order.getDeliveryPartner() != null &&
+                    order.getDeliveryPartner()
+                            .getId()
+                            .equals(loggedInUser.getId())) {
+
+                return ResponseEntity.ok(order);
+            }
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - you can only view orders assigned to you"
+                    );
+        }
+
+        return ResponseEntity.status(403)
+                .body("Forbidden");
+    }
+
+    // CREATE ORDER
+    @PostMapping
+    public ResponseEntity<?> createOrder(
+            @RequestBody OrderRequest request,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User shopkeeper = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (shopkeeper == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - only SHOPKEEPER can create orders"
+                    );
+        }
+
+        Order order =
+                orderService.createOrder(
+                        request,
+                        shopkeeper
+                );
+
+        if (order == null) {
+
+            return ResponseEntity.status(400)
+                    .body(
+                            "Unable to create order - verify business, shopkeeper association, products, quantities and stock"
+                    );
+        }
+
+        return ResponseEntity.ok(order);
+    }
+
+    // UPDATE ORDER STATUS
+    @PutMapping("/{id}/status")
+    @Transactional
+    public ResponseEntity<?> updateOrderStatus(
+            @PathVariable Long id,
+            @RequestParam Order.OrderStatus status,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole()
+                != User.Role.BUSINESS_OWNER) {
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - only BUSINESS_OWNER can update order status"
+                    );
+        }
+
+        Order order = orderRepository
+                .findById(id)
+                .orElse(null);
+
+        if (order == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        Business business = order.getBusiness();
+
+        if (business == null) {
+            return ResponseEntity.status(400)
+                    .body(
+                            "Order is not associated with a business"
+                    );
+        }
+
+        if (business.getOwner() == null) {
+            return ResponseEntity.status(400)
+                    .body(
+                            "Business does not have an owner"
+                    );
+        }
+
+        if (!business.getOwner()
+                .getId()
+                .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - you can only update orders belonging to your own business"
+                    );
+        }
+
+        Order.OrderStatus currentStatus =
+                order.getStatus();
+
+        boolean validTransition = false;
+
+        if (currentStatus == Order.OrderStatus.PENDING) {
+
+            if (status == Order.OrderStatus.ACCEPTED ||
+                    status == Order.OrderStatus.CANCELLED) {
+
+                validTransition = true;
+            }
+
+        } else if (currentStatus == Order.OrderStatus.ACCEPTED) {
+
+            if (status == Order.OrderStatus.PREPARING ||
+                    status == Order.OrderStatus.CANCELLED) {
+
+                validTransition = true;
+            }
+
+        } else if (currentStatus == Order.OrderStatus.PREPARING) {
+
+            if (status ==
+                    Order.OrderStatus.READY_FOR_DELIVERY) {
+
+                validTransition = true;
+            }
+        }
+
+        if (!validTransition) {
+
+            return ResponseEntity.badRequest()
+                    .body(
+                            "Invalid order status transition"
+                    );
+        }
+
+        if (status == Order.OrderStatus.CANCELLED) {
+
+            for (var item : order.getItems()) {
+
+                Product product = item.getProduct();
+
+                if (product != null) {
+                    product.setProductStock(
+                            product.getProductStock() + item.getQuantity()
+                    );
+
+                    productRepository.save(product);
+                }
+            }
+        }
+
+        order.setStatus(status);
+
+        return ResponseEntity.ok(
+                orderRepository.save(order)
+        );
+    }
+
+
+
+    // ASSIGN DELIVERY PARTNER
+    @PutMapping("/{orderId}/delivery-partner/{deliveryPartnerId}")
+    public ResponseEntity<?> assignDeliveryPartner(
+            @PathVariable Long orderId,
+            @PathVariable Long deliveryPartnerId,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole()
+                != User.Role.BUSINESS_OWNER) {
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - only BUSINESS_OWNER can assign delivery partners"
+                    );
+        }
+
+        Order order = orderRepository
+                .findById(orderId)
+                .orElse(null);
+
+        if (order == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        Business business = order.getBusiness();
+
+        if (business == null) {
+            return ResponseEntity.status(400)
+                    .body(
+                            "Order is not associated with a business"
+                    );
+        }
+
+        if (business.getOwner() == null) {
+            return ResponseEntity.status(400)
+                    .body(
+                            "Business does not have an owner"
+                    );
+        }
+
+        if (!business.getOwner()
+                .getId()
+                .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - you can only assign delivery partners to orders belonging to your own business"
+                    );
+        }
+
+        if (order.getStatus()
+                != Order.OrderStatus.READY_FOR_DELIVERY) {
+
+            return ResponseEntity.badRequest()
+                    .body(
+                            "Order must be READY_FOR_DELIVERY before assigning a delivery partner"
+                    );
+        }
+
+        User deliveryPartner = userRepository
+                .findById(deliveryPartnerId)
+                .orElse(null);
+
+        if (deliveryPartner == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (deliveryPartner.getRole()
+                != User.Role.DELIVERY_PARTNER) {
+
+            return ResponseEntity.badRequest()
+                    .body(
+                            "Selected user is not a DELIVERY_PARTNER"
+                    );
+        }
+
+        order.setDeliveryPartner(deliveryPartner);
+
+        order.setStatus(
+                Order.OrderStatus.OUT_FOR_DELIVERY
+        );
+
+        return ResponseEntity.ok(
+                orderRepository.save(order)
+        );
+    }
+
+    // MARK ORDER DELIVERED
+    @PutMapping("/{orderId}/delivered/{deliveryPartnerId}")
+    public ResponseEntity<?> markOrderDelivered(
+            @PathVariable Long orderId,
+            @PathVariable Long deliveryPartnerId,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole()
+                != User.Role.DELIVERY_PARTNER) {
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - only DELIVERY_PARTNER can mark orders delivered"
+                    );
+        }
+
+        Order order = orderRepository
+                .findById(orderId)
+                .orElse(null);
+
+        if (order == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (order.getStatus()
+                != Order.OrderStatus.OUT_FOR_DELIVERY) {
+
+            return ResponseEntity.badRequest()
+                    .body(
+                            "Order must be OUT_FOR_DELIVERY before marking it delivered"
+                    );
+        }
+
+        if (!loggedInUser.getId()
+                .equals(deliveryPartnerId)) {
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - you can only mark orders delivered for yourself"
+                    );
+        }
+
+        if (order.getDeliveryPartner() == null ||
+                !order.getDeliveryPartner()
+                        .getId()
+                        .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - this order is assigned to a different delivery partner"
+                    );
+        }
+
+        order.setStatus(
+                Order.OrderStatus.DELIVERED
+        );
+
+        return ResponseEntity.ok(
+                orderRepository.save(order)
+        );
+    }
+
+    // DELETE ORDER
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> deleteOrder(
+            @PathVariable Long id,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole()
+                != User.Role.BUSINESS_OWNER) {
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - only BUSINESS_OWNER can manage business orders"
+                    );
+        }
+
+        Order order = orderRepository
+                .findById(id)
+                .orElse(null);
+
+        if (order == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        Business business = order.getBusiness();
+
+        if (business == null ||
+                business.getOwner() == null) {
+
+            return ResponseEntity.status(400)
+                    .body(
+                            "Order is not associated with a valid business owner"
+                    );
+        }
+
+        if (!business.getOwner()
+                .getId()
+                .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - you can only manage orders belonging to your own business"
+                    );
+        }
+
+        // Orders should not be physically deleted once
+        // they have entered the business workflow.
+        return ResponseEntity.status(400)
+                .body(
+                        "Orders cannot be deleted. Use the allowed cancellation workflow instead."
+                );
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\controller\ProductController.java ==========
+package nukkaddrop_backend.controller;
+
+import nukkaddrop_backend.entity.Business;
+import nukkaddrop_backend.entity.Product;
+import nukkaddrop_backend.entity.User;
+import nukkaddrop_backend.repository.BusinessRepository;
+import nukkaddrop_backend.repository.ProductRepository;
+import nukkaddrop_backend.repository.UserRepository;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/products")
+public class ProductController {
+
+    private final ProductRepository productRepository;
+    private final BusinessRepository businessRepository;
+    private final UserRepository userRepository;
+
+    public ProductController(
+            ProductRepository productRepository,
+            BusinessRepository businessRepository,
+            UserRepository userRepository) {
+
+        this.productRepository = productRepository;
+        this.businessRepository = businessRepository;
+        this.userRepository = userRepository;
+    }
+
+    @GetMapping
+    public List<Product> getAllProducts() {
+        return productRepository.findAll();
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<?> getProductById(
+            @PathVariable Long id) {
+
+        Product product = productRepository
+                .findById(id)
+                .orElse(null);
+
+        if (product == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        return ResponseEntity.ok(product);
+    }
+
+    @PostMapping
+    public ResponseEntity<?> createProduct(
+            @RequestParam Long businessId,
+            @RequestBody Product product,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
+            return ResponseEntity.status(403)
+                    .body("Forbidden - only BUSINESS_OWNER can create products");
+        }
+
+        Business business = businessRepository
+                .findById(businessId)
+                .orElse(null);
+
+        if (business == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        if (business.getOwner() == null ||
+                !business.getOwner().getId()
+                        .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body("Forbidden - you can only create products for your own businesses");
+        }
+
+        product.setBusiness(business);
+
+        Product savedProduct =
+                productRepository.save(product);
+
+        return ResponseEntity.ok(savedProduct);
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<?> updateProduct(
+            @PathVariable Long id,
+            @RequestBody Product updatedProduct,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
+            return ResponseEntity.status(403)
+                    .body("Forbidden - only BUSINESS_OWNER can update products");
+        }
+
+        Product product = productRepository
+                .findById(id)
+                .orElse(null);
+
+        if (product == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        Business business = product.getBusiness();
+
+        if (business == null ||
+                business.getOwner() == null ||
+                !business.getOwner().getId()
+                        .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body("Forbidden - you can only update products from your own businesses");
+        }
+
+        product.setProductName(
+                updatedProduct.getProductName()
+        );
+
+        product.setProductPrice(
+                updatedProduct.getProductPrice()
+        );
+
+        product.setProductDescription(
+                updatedProduct.getProductDescription()
+        );
+
+        product.setProductCategory(
+                updatedProduct.getProductCategory()
+        );
+
+        product.setProductStock(
+                updatedProduct.getProductStock()
+        );
+
+        Product savedProduct =
+                productRepository.save(product);
+
+        return ResponseEntity.ok(savedProduct);
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> deleteProduct(
+            @PathVariable Long id,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User loggedInUser = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (loggedInUser == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
+            return ResponseEntity.status(403)
+                    .body("Forbidden - only BUSINESS_OWNER can delete products");
+        }
+
+        Product product = productRepository
+                .findById(id)
+                .orElse(null);
+
+        if (product == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        Business business = product.getBusiness();
+
+        if (business == null ||
+                business.getOwner() == null ||
+                !business.getOwner().getId()
+                        .equals(loggedInUser.getId())) {
+
+            return ResponseEntity.status(403)
+                    .body("Forbidden - you can only delete products from your own businesses");
+        }
+
+        productRepository.delete(product);
+
+        return ResponseEntity.ok(
+                "Product deleted successfully"
+        );
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\controller\ShopkeeperController.java ==========
+package nukkaddrop_backend.controller;
+
+import nukkaddrop_backend.dto.OrderRequest;
+import nukkaddrop_backend.entity.Business;
+import nukkaddrop_backend.entity.Order;
+import nukkaddrop_backend.entity.Product;
+import nukkaddrop_backend.entity.User;
+import nukkaddrop_backend.repository.ProductRepository;
+import nukkaddrop_backend.repository.UserRepository;
+import nukkaddrop_backend.service.OrderService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/shopkeeper")
+public class ShopkeeperController {
+
+    private final UserRepository userRepository;
+    private final ProductRepository productRepository;
+    private final OrderService orderService;
+
+    public ShopkeeperController(
+            UserRepository userRepository,
+            ProductRepository productRepository,
+            OrderService orderService) {
+
+        this.userRepository = userRepository;
+        this.productRepository = productRepository;
+        this.orderService = orderService;
+    }
+
+    // GET MY BUSINESSES
+    @GetMapping("/businesses")
+    public ResponseEntity<?> getMyBusinesses(
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User shopkeeper = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (shopkeeper == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - only SHOPKEEPER can access this endpoint"
+                    );
+        }
+
+        List<Business> businesses =
+                shopkeeper.getBusinesses();
+
+        return ResponseEntity.ok(businesses);
+    }
+
+    // GET PRODUCTS OF MY BUSINESS
+    @GetMapping("/businesses/{businessId}/products")
+    public ResponseEntity<?> getBusinessProducts(
+            @PathVariable Long businessId,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User shopkeeper = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (shopkeeper == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - only SHOPKEEPER can access business products"
+                    );
+        }
+
+        boolean associatedWithBusiness =
+                shopkeeper.getBusinesses()
+                        .stream()
+                        .anyMatch(
+                                business ->
+                                        business.getId()
+                                                .equals(businessId)
+                        );
+
+        if (!associatedWithBusiness) {
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - you are not associated with this business"
+                    );
+        }
+
+        List<Product> products =
+                productRepository.findByBusinessId(businessId);
+
+        return ResponseEntity.ok(products);
+    }
+
+    // CREATE ORDER
+    @PostMapping("/orders")
+    public ResponseEntity<?> createOrder(
+            @RequestBody OrderRequest request,
+            Authentication authentication) {
+
+        String email = authentication.getName();
+
+        User shopkeeper = userRepository
+                .findByEmail(email)
+                .orElse(null);
+
+        if (shopkeeper == null) {
+            return ResponseEntity.status(401)
+                    .body("Unauthorized");
+        }
+
+        if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
+            return ResponseEntity.status(403)
+                    .body(
+                            "Forbidden - only SHOPKEEPER can create orders"
+                    );
+        }
+
+        Order order =
+                orderService.createOrder(
+                        request,
+                        shopkeeper
+                );
+
+        if (order == null) {
+            return ResponseEntity.status(400)
+                    .body(
+                            "Unable to create order - verify business, shopkeeper association, products, quantities and stock"
+                    );
+        }
+
+        return ResponseEntity.ok(order);
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\controller\UserController.java ==========
+package nukkaddrop_backend.controller;
+
+import nukkaddrop_backend.entity.User;
+import nukkaddrop_backend.repository.UserRepository;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/users")
+public class UserController {
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+
+    public UserController(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder) {
+
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    @GetMapping
+    public List<User> getAllUsers() {
+        return userRepository.findAll();
+    }
+
+    @GetMapping("/{id}")
+    public User getUserById(@PathVariable Long id) {
+        return userRepository.findById(id)
+                .orElse(null);
+    }
+
+    @GetMapping("/shopkeeper-test")
+    public String shopkeeperTest() {
+        return "SHOPKEEPER access granted";
+    }
+
+    @PostMapping
+    public User createUser(@RequestBody User user) {
+
+        user.setPassword(
+                passwordEncoder.encode(user.getPassword())
+        );
+
+        return userRepository.save(user);
+    }
+
+    @PutMapping("/{id}")
+    public User updateUser(
+            @PathVariable Long id,
+            @RequestBody User updatedUser) {
+
+        return userRepository.findById(id)
+                .map(user -> {
+
+                    user.setName(updatedUser.getName());
+                    user.setEmail(updatedUser.getEmail());
+
+                    if (updatedUser.getPassword() != null &&
+                            !updatedUser.getPassword().isBlank()) {
+
+                        user.setPassword(
+                                passwordEncoder.encode(
+                                        updatedUser.getPassword()
+                                )
+                        );
+                    }
+
+                    user.setRole(updatedUser.getRole());
+
+                    return userRepository.save(user);
+                })
+                .orElse(null);
+    }
+
+    @DeleteMapping("/{id}")
+    public String deleteUser(@PathVariable Long id) {
+
+        if (userRepository.existsById(id)) {
+            userRepository.deleteById(id);
+            return "User deleted successfully";
+        }
+
+        return "User not found";
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\dto\LoginRequest.java ==========
+package nukkaddrop_backend.dto;
+
+public class LoginRequest {
+
+    private String email;
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    public String getPassword() {
+        return password;
+    }
+
+    public void setPassword(String password) {
+        this.password = password;
+    }
+
+    private String password;
+
+}
+
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\dto\LoginResponse.java ==========
+package nukkaddrop_backend.dto;
+
+import nukkaddrop_backend.entity.User;
+
+public class LoginResponse {
+
+    private String token;
+    private User user;
+
+    public LoginResponse(String token, User user) {
+        this.token = token;
+        this.user = user;
+    }
+
+    public String getToken() {
+        return token;
+    }
+
+    public User getUser() {
+        return user;
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\dto\OrderItemRequest.java ==========
+package nukkaddrop_backend.dto;
+
+public class OrderItemRequest {
+
+    private Long productId;
+    private Integer quantity;
+
+    public Long getProductId() {
+        return productId;
+    }
+
+    public void setProductId(Long productId) {
+        this.productId = productId;
+    }
+
+    public Integer getQuantity() {
+        return quantity;
+    }
+
+    public void setQuantity(Integer quantity) {
+        this.quantity = quantity;
+    }
+}
+
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\dto\OrderRequest.java ==========
+package nukkaddrop_backend.dto;
+
+import java.util.List;
+
+public class OrderRequest {
+
+    private Long businessId;
+    private List<OrderItemRequest> items;
+
+    public Long getBusinessId() {
+        return businessId;
+    }
+
+    public void setBusinessId(Long businessId) {
+        this.businessId = businessId;
+    }
+
+    public List<OrderItemRequest> getItems() {
+        return items;
+    }
+
+    public void setItems(List<OrderItemRequest> items) {
+        this.items = items;
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\entity\Business.java ==========
+package nukkaddrop_backend.entity;
+
+import jakarta.persistence.*;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "business")
+public class Business {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    private String businessName;
+    private String businessPhone;
+    private String businessAddress;
+    private String businessType;
+
+    @ManyToOne
+    @JoinColumn(name = "owner_id")
+    private User owner;
+
+    @ManyToMany
+    @JoinTable(
+            name = "business_shopkeepers",
+            joinColumns = @JoinColumn(name = "business_id"),
+            inverseJoinColumns = @JoinColumn(name = "shopkeeper_id")
+    )
+
+    private List<User>shopkeepers=new ArrayList<>();
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public String getBusinessName(){
+        return businessName;
+    }
+
+    public void setBusinessName(String businessName) {
+        this.businessName = businessName;
+    }
+
+    public String getBusinessPhone() {
+        return businessPhone;
+    }
+
+    public void setBusinessPhone(String businessPhone) {
+        this.businessPhone = businessPhone;
+    }
+
+    public String getBusinessAddress() {
+        return businessAddress;
+    }
+
+    public void setBusinessAddress(String businessAddress) {
+        this.businessAddress = businessAddress;
+    }
+
+    public String getBusinessType() {
+        return businessType;
+    }
+
+    public void setBusinessType(String businessType) {
+        this.businessType = businessType;
+    }
+
+    public User getOwner() {
+        return owner;
+    }
+
+    public void setOwner(User owner) {
+        this.owner = owner;
+    }
+
+    public List<User> getShopkeepers() {
+        return shopkeepers;
+    }
+
+    public void setShopkeepers(List<User> shopkeepers) {
+        this.shopkeepers = shopkeepers;
+    }
+}
+
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\entity\Order.java ==========
+package nukkaddrop_backend.entity;
+
+import com.fasterxml.jackson.annotation.JsonManagedReference;
+import jakarta.persistence.*;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "orders")
+public class Order {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private Double totalAmount;
+
+    @Enumerated(EnumType.STRING)
+    private OrderStatus status;
+
+    @ManyToOne
+    @JoinColumn(name = "shopkeeper_id")
+    private User shopkeeper;
+
+    @ManyToOne
+    @JoinColumn(name = "business_id")
+    private Business business;
+
+    @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
+    @JsonManagedReference
+    private List<OrderItem> items = new ArrayList<>();
+
+    @ManyToOne
+    @JoinColumn(name = "delivery_partner_id")
+    private User deliveryPartner;
+
+    public User getDeliveryPartner() {
+        return deliveryPartner;
+    }
+
+    public void setDeliveryPartner(User deliveryPartner) {
+        this.deliveryPartner = deliveryPartner;
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public Double getTotalAmount() {
+        return totalAmount;
+    }
+
+    public void setTotalAmount(Double totalAmount) {
+        this.totalAmount = totalAmount;
+    }
+
+    public OrderStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(OrderStatus status) {
+        this.status = status;
+    }
+
+    public User getShopkeeper() {
+        return shopkeeper;
+    }
+
+    public void setShopkeeper(User shopkeeper) {
+        this.shopkeeper = shopkeeper;
+    }
+
+    public Business getBusiness() {
+        return business;
+    }
+
+    public void setBusiness(Business business) {
+        this.business = business;
+    }
+
+    public List<OrderItem> getItems() {
+        return items;
+    }
+
+    public void setItems(List<OrderItem> items) {
+        this.items = items;
+    }
+
+    public enum OrderStatus {
+        PENDING,
+        ACCEPTED,
+        PREPARING,
+        READY_FOR_DELIVERY,
+        OUT_FOR_DELIVERY,
+        DELIVERED,
+        CANCELLED
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\entity\OrderItem.java ==========
+package nukkaddrop_backend.entity;
+
+import com.fasterxml.jackson.annotation.JsonBackReference;
+import jakarta.persistence.*;
+
+@Entity
+@Table(name = "order_items")
+public class OrderItem {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private Integer quantity;
+
+    private Double price;
+
+    @ManyToOne
+    @JoinColumn(name = "order_id")
+    @JsonBackReference
+    private Order order;
+
+    @ManyToOne
+    @JoinColumn(name = "product_id")
+    private Product product;
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public Integer getQuantity() {
+        return quantity;
+    }
+
+    public void setQuantity(Integer quantity) {
+        this.quantity = quantity;
+    }
+
+    public Double getPrice() {
+        return price;
+    }
+
+    public void setPrice(Double price) {
+        this.price = price;
+    }
+
+    public Order getOrder() {
+        return order;
+    }
+
+    public void setOrder(Order order) {
+        this.order = order;
+    }
+
+    public Product getProduct() {
+        return product;
+    }
+
+    public void setProduct(Product product) {
+        this.product = product;
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\entity\Product.java ==========
+package nukkaddrop_backend.entity;
+
+import jakarta.persistence.*;
+
+@Entity
+@Table(name = "products")
+public class Product {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String productName;
+    private String productDescription;
+    private Double productPrice;
+    private Integer productStock;
+    private String productCategory;
+
+    @ManyToOne
+    @JoinColumn(name = "business_id")
+    private Business business;
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public String getProductName() {
+        return productName;
+    }
+
+    public void setProductName(String productName) {
+        this.productName = productName;
+    }
+
+    public String getProductDescription() {
+        return productDescription;
+    }
+
+    public void setProductDescription(String productDescription) {
+        this.productDescription = productDescription;
+    }
+
+    public Double getProductPrice() {
+        return productPrice;
+    }
+
+    public void setProductPrice(Double productPrice) {
+        this.productPrice = productPrice;
+    }
+
+    public Integer getProductStock() {
+        return productStock;
+    }
+
+    public void setProductStock(Integer productStock) {
+        this.productStock = productStock;
+    }
+
+    public String getProductCategory() {
+        return productCategory;
+    }
+
+    public void setProductCategory(String productCategory) {
+        this.productCategory = productCategory;
+    }
+
+    public Business getBusiness() {
+        return business;
+    }
+
+    public void setBusiness(Business business) {
+        this.business = business;
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\entity\Role.java ==========
+package nukkaddrop_backend.entity;
+
+public enum Role {
+
+    BUSINESS_OWNER,
+    SHOPKEEPER,
+    DELIVERY_PARTNER,
+    ADMIN
+}
+
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\entity\User.java ==========
+package nukkaddrop_backend.entity;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.persistence.*;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "users")
+public class User {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String name;
+
+    private String email;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private String password;
+
+    @Enumerated(EnumType.STRING)
+    private Role role;
+
+    @ManyToMany(mappedBy = "shopkeepers")
+    @JsonIgnore
+    private List<Business> businesses = new ArrayList<>();
+
+    public enum Role {
+        BUSINESS_OWNER,
+        SHOPKEEPER,
+        DELIVERY_PARTNER,
+        ADMIN
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    public String getPassword() {
+        return password;
+    }
+
+    public void setPassword(String password) {
+        this.password = password;
+    }
+
+    public Role getRole() {
+        return role;
+    }
+
+    public void setRole(Role role) {
+        this.role = role;
+    }
+
+    public List<Business> getBusinesses() {
+        return businesses;
+    }
+
+    public void setBusinesses(List<Business> businesses) {
+        this.businesses = businesses;
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\repository\BusinessRepository.java ==========
+package nukkaddrop_backend.repository;
+
+import nukkaddrop_backend.entity.Business;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+public interface BusinessRepository extends JpaRepository<Business, Long> {
+
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\repository\OrderItemRepository.java ==========
+package nukkaddrop_backend.repository;
+
+import nukkaddrop_backend.entity.OrderItem;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface OrderItemRepository extends JpaRepository<OrderItem,Long> {
+}
+
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\repository\OrderRepository.java ==========
+package nukkaddrop_backend.repository;
+
+import nukkaddrop_backend.entity.Order;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface OrderRepository extends JpaRepository<Order,Long> {
+}
+
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\repository\ProductRepository.java ==========
+package nukkaddrop_backend.repository;
+
+import nukkaddrop_backend.entity.Product;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+
+@Repository
+public interface ProductRepository extends JpaRepository<Product,Long> {
+
+    List<Product> findByBusinessId(Long businessId);
+}
+
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\repository\UserRepository.java ==========
+package nukkaddrop_backend.repository;
+
+import nukkaddrop_backend.entity.User;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.Optional;
+
+public interface UserRepository extends JpaRepository<User,Long> {
+
+    Optional<User> findByEmail(String email);
+
+}
+
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\security\JwtAuthenticationFilter.java ==========
+package nukkaddrop_backend.security;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+import java.util.Collections;
+
+@Component
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    private final JwtService jwtService;
+
+    public JwtAuthenticationFilter(JwtService jwtService) {
+        this.jwtService = jwtService;
+    }
+
+    @Override
+    protected void doFilterInternal(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain filterChain)
+            throws ServletException, IOException {
+
+        String authHeader = request.getHeader("Authorization");
+
+        if (authHeader == null ||
+                !authHeader.startsWith("Bearer ")) {
+
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        String token = authHeader.substring(7);
+
+        if (!jwtService.isTokenValid(token)) {
+
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        if (SecurityContextHolder
+                .getContext()
+                .getAuthentication() == null) {
+
+            String email = jwtService.extractEmail(token);
+            String role = jwtService.extractRole(token);
+
+            SimpleGrantedAuthority authority =
+                    new SimpleGrantedAuthority("ROLE_" + role);
+
+            UsernamePasswordAuthenticationToken authentication =
+                    new UsernamePasswordAuthenticationToken(
+                            email,
+                            null,
+                            Collections.singletonList(authority)
+                    );
+
+            authentication.setDetails(
+                    new WebAuthenticationDetailsSource()
+                            .buildDetails(request)
+            );
+
+            SecurityContextHolder
+                    .getContext()
+                    .setAuthentication(authentication);
+        }
+
+        filterChain.doFilter(request, response);
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\security\JwtService.java ==========
+package nukkaddrop_backend.security;
+
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+
+@Service
+public class JwtService {
+
+    private static final String SECRET_KEY =
+            "NukkadDropSuperSecretKeyForJwtAuthentication2026";
+
+    private static final long EXPIRATION_TIME =
+            1000L * 60 * 60 * 24; // 24 hours
+
+    private final SecretKey key;
+
+    public JwtService() {
+
+        this.key = Keys.hmacShaKeyFor(
+                SECRET_KEY.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    // =========================
+    // GENERATE TOKEN
+    // =========================
+
+    public String generateToken(String email, String role) {
+
+        return Jwts.builder()
+                .subject(email)
+                .claim("role", role)
+                .issuedAt(new Date())
+                .expiration(
+                        new Date(
+                                System.currentTimeMillis()
+                                        + EXPIRATION_TIME
+                        )
+                )
+                .signWith(key)
+                .compact();
+    }
+
+    // =========================
+    // EXTRACT EMAIL
+    // =========================
+
+    public String extractEmail(String token) {
+
+        return Jwts.parser()
+                .verifyWith(key)
+                .build()
+                .parseSignedClaims(token)
+                .getPayload()
+                .getSubject();
+    }
+
+    // =========================
+    // EXTRACT ROLE
+    // =========================
+
+    public String extractRole(String token) {
+
+        return Jwts.parser()
+                .verifyWith(key)
+                .build()
+                .parseSignedClaims(token)
+                .getPayload()
+                .get("role", String.class);
+    }
+
+    // =========================
+    // VALIDATE TOKEN
+    // =========================
+
+    public boolean isTokenValid(String token) {
+
+        try {
+
+            Jwts.parser()
+                    .verifyWith(key)
+                    .build()
+                    .parseSignedClaims(token);
+
+            return true;
+
+        } catch (Exception e) {
+
+            return false;
+        }
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\security\SecurityConfig.java ==========
+package nukkaddrop_backend.security;
+
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+
+@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    private final JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+        this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http) throws Exception {
+
+        http
+                .csrf(csrf -> csrf.disable())
+
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(
+                                SessionCreationPolicy.STATELESS
+                        )
+                )
+
+                .authorizeHttpRequests(auth -> auth
+
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/auth/login"
+                        ).permitAll()
+
+                        .requestMatchers(
+                                "/api/users/shopkeeper-test"
+                        ).hasRole("SHOPKEEPER")
+
+                        .anyRequest().authenticated()
+                )
+
+                .exceptionHandling(exception -> exception
+
+                        .authenticationEntryPoint(
+                                (request, response, authException) -> {
+
+                                    response.setStatus(
+                                            HttpServletResponse.SC_UNAUTHORIZED
+                                    );
+
+                                    response.setContentType(
+                                            "application/json"
+                                    );
+
+                                    response.getWriter().write(
+                                            "{\"error\":\"Unauthorized - JWT token required\"}"
+                                    );
+                                }
+                        )
+
+                        .accessDeniedHandler(
+                                (request, response, accessDeniedException) -> {
+
+                                    response.setStatus(
+                                            HttpServletResponse.SC_FORBIDDEN
+                                    );
+
+                                    response.setContentType(
+                                            "application/json"
+                                    );
+
+                                    response.getWriter().write(
+                                            "{\"error\":\"Forbidden - insufficient permissions\"}"
+                                    );
+                                }
+                        )
+                )
+
+                .addFilterBefore(
+                        jwtAuthenticationFilter,
+                        UsernamePasswordAuthenticationFilter.class
+                );
+
+        return http.build();
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\service\AuthService.java ==========
+package nukkaddrop_backend.service;
+
+import nukkaddrop_backend.entity.User;
+import nukkaddrop_backend.repository.UserRepository;
+import nukkaddrop_backend.security.JwtService;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+
+@Service
+public class AuthService {
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+
+    public AuthService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService) {
+
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+    }
+
+    public User authenticate(String email, String password) {
+
+        User user = userRepository.findByEmail(email)
+                .orElse(null);
+
+        if (user == null) {
+            return null;
+        }
+
+        if (!passwordEncoder.matches(
+                password,
+                user.getPassword())) {
+
+            return null;
+        }
+
+        return user;
+    }
+
+    public String generateToken(User user) {
+
+        return jwtService.generateToken(
+                user.getEmail(),
+                user.getRole().name()
+        );
+    }
+}
+
+
+========== D:\techUpSkill\NukkadDrop2.0\nukkaddrop-backend\src\main\java\nukkaddrop_backend\service\OrderService.java ==========
+
+package nukkaddrop_backend.service;
+
+import jakarta.transaction.Transactional;
+import nukkaddrop_backend.dto.OrderItemRequest;
+import nukkaddrop_backend.dto.OrderRequest;
+import nukkaddrop_backend.entity.Business;
+import nukkaddrop_backend.entity.Order;
+import nukkaddrop_backend.entity.OrderItem;
+import nukkaddrop_backend.entity.Product;
+import nukkaddrop_backend.entity.User;
+import nukkaddrop_backend.repository.BusinessRepository;
+import nukkaddrop_backend.repository.OrderRepository;
+import nukkaddrop_backend.repository.ProductRepository;
+import nukkaddrop_backend.repository.UserRepository;
+import org.springframework.stereotype.Service;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+@Service
+public class OrderService {
+
+    private final OrderRepository orderRepository;
+    private final BusinessRepository businessRepository;
+    private final UserRepository userRepository;
+    private final ProductRepository productRepository;
+
+    public OrderService(
+            OrderRepository orderRepository,
+            BusinessRepository businessRepository,
+            UserRepository userRepository,
+            ProductRepository productRepository) {
+
+        this.orderRepository = orderRepository;
+        this.businessRepository = businessRepository;
+        this.userRepository = userRepository;
+        this.productRepository = productRepository;
+    }
+
+    @Transactional
+    public Order createOrder(
+            OrderRequest request,
+            User shopkeeper) {
+
+        // 1. Validate request and shopkeeper.
+        if (request == null || shopkeeper == null) {
+            return null;
+        }
+
+        if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
+            return null;
+        }
+
+        if (request.getBusinessId() == null) {
+            return null;
+        }
+
+        // 2. Find business.
+        Business business = businessRepository
+                .findById(request.getBusinessId())
+                .orElse(null);
+
+        if (business == null) {
+            return null;
+        }
+
+        // 3. Verify shopkeeper belongs to this business.
+        if (business.getShopkeepers() == null ||
+                !business.getShopkeepers().contains(shopkeeper)) {
+            return null;
+        }
+
+        // 4. Validate order items.
+        if (request.getItems() == null ||
+                request.getItems().isEmpty()) {
+            return null;
+        }
+
+        // 5. Prepare order.
+        Order order = new Order();
+
+        order.setBusiness(business);
+        order.setShopkeeper(shopkeeper);
+        order.setStatus(Order.OrderStatus.PENDING);
+
+        double totalAmount = 0.0;
+
+        // Store unique products and their combined quantities.
+        Map<Long, Product> productsMap = new LinkedHashMap<>();
+        Map<Long, Integer> quantityMap = new LinkedHashMap<>();
+
+        // 6. First pass: validate items and calculate quantities.
+        for (OrderItemRequest itemRequest : request.getItems()) {
+
+            if (itemRequest == null ||
+                    itemRequest.getProductId() == null ||
+                    itemRequest.getQuantity() == null) {
+                return null;
+            }
+
+            Integer quantity = itemRequest.getQuantity();
+
+            if (quantity <= 0) {
+                return null;
+            }
+
+            Product product = productRepository
+                    .findById(itemRequest.getProductId())
+                    .orElse(null);
+
+            if (product == null) {
+                return null;
+            }
+
+            // Product must belong to the selected business.
+            if (product.getBusiness() == null ||
+                    product.getBusiness().getId() == null ||
+                    !product.getBusiness().getId().equals(business.getId())) {
+                return null;
+            }
+
+            // Validate product price.
+            if (product.getProductPrice() == null ||
+                    !Double.isFinite(product.getProductPrice()) ||
+                    product.getProductPrice() < 0) {
+                return null;
+            }
+
+            Long productId = product.getId();
+
+            if (productId == null) {
+                return null;
+            }
+
+            // Combine duplicate product quantities.
+            int totalQuantity = quantityMap.getOrDefault(productId, 0);
+
+            if (quantity > Integer.MAX_VALUE - totalQuantity) {
+                return null;
+            }
+
+            totalQuantity += quantity;
+
+            quantityMap.put(productId, totalQuantity);
+            productsMap.put(productId, product);
+
+            // Calculate price using database value.
+            double itemTotal = product.getProductPrice() * quantity;
+
+            if (!Double.isFinite(itemTotal) ||
+                    !Double.isFinite(totalAmount + itemTotal)) {
+                return null;
+            }
+
+            totalAmount += itemTotal;
+
+            // Create individual order item.
+            OrderItem orderItem = new OrderItem();
+
+            orderItem.setProduct(product);
+            orderItem.setQuantity(quantity);
+            orderItem.setPrice(product.getProductPrice());
+            orderItem.setOrder(order);
+
+            order.getItems().add(orderItem);
+        }
+
+        // 7. Second pass: validate combined stock.
+        for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
+
+            Product product = productsMap.get(entry.getKey());
+
+            if (product.getProductStock() == null ||
+                    product.getProductStock() < entry.getValue()) {
+                return null;
+            }
+        }
+
+        // 8. Third pass: deduct stock after all validations pass.
+        for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
+
+            Product product = productsMap.get(entry.getKey());
+
+            product.setProductStock(
+                    product.getProductStock() - entry.getValue()
+            );
+
+            productRepository.save(product);
+        }
+
+        // 9. Save order.
+        order.setTotalAmount(totalAmount);
+
+        return orderRepository.save(order);
+    }
+}
+

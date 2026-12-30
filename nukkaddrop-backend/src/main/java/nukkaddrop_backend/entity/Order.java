@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.entity;
 
 import com.fasterxml.jackson.annotation.JsonManagedReference;
@@ -31,17 +32,15 @@ public class Order {
     @JsonManagedReference
     private List<OrderItem> items = new ArrayList<>();
 
+    // Retained for compatibility with existing OrderController.
     @ManyToOne
     @JoinColumn(name = "delivery_partner_id")
     private User deliveryPartner;
 
-    public User getDeliveryPartner() {
-        return deliveryPartner;
-    }
-
-    public void setDeliveryPartner(User deliveryPartner) {
-        this.deliveryPartner = deliveryPartner;
-    }
+    // One order has one delivery record.
+    @OneToOne(mappedBy = "order", cascade = CascadeType.ALL)
+    @JsonManagedReference("order-delivery")
+    private Delivery delivery;
 
     public Long getId() {
         return id;
@@ -88,7 +87,27 @@ public class Order {
     }
 
     public void setItems(List<OrderItem> items) {
-        this.items = items;
+        this.items = items != null ? items : new ArrayList<>();
+    }
+
+    public User getDeliveryPartner() {
+        return deliveryPartner;
+    }
+
+    public void setDeliveryPartner(User deliveryPartner) {
+        this.deliveryPartner = deliveryPartner;
+    }
+
+    public Delivery getDelivery() {
+        return delivery;
+    }
+
+    public void setDelivery(Delivery delivery) {
+        this.delivery = delivery;
+
+        if (delivery != null) {
+            delivery.setOrder(this);
+        }
     }
 
     public enum OrderStatus {

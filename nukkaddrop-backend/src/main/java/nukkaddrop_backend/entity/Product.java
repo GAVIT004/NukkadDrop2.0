@@ -11,18 +11,26 @@ public class Product {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(nullable = false)
     private String productName;
+
+    @Column(length = 1000)
     private String productDescription;
+
+    @Column(nullable = false)
     private Double productPrice;
+
+    @Column(nullable = false)
     private Integer productStock;
+
     private String productCategory;
 
     // Product availability / soft deletion
     @Column(nullable = false, columnDefinition = "boolean default true")
     private boolean active = true;
 
-    @ManyToOne
-    @JoinColumn(name = "business_id")
+    @ManyToOne(optional = false)
+    @JoinColumn(name = "business_id", nullable = false)
     private Business business;
 
     public Long getId() {

@@ -34,6 +34,7 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
             @Param("productId") Long productId
     );
 
+    // Admin dashboard counts
     long countByActiveTrue();
 
     long countByActiveTrueAndBusiness_ActiveTrue();

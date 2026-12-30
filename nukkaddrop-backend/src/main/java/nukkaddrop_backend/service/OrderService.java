@@ -15,8 +15,8 @@ import nukkaddrop_backend.repository.ProductRepository;
 import nukkaddrop_backend.repository.UserRepository;
 import org.springframework.stereotype.Service;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeMap;
 
 @Service
 public class OrderService {
@@ -44,15 +44,15 @@ public class OrderService {
             User shopkeeper) {
 
         // 1. Validate request and shopkeeper.
-        if (request == null || shopkeeper == null) {
+        if (request == null || shopkeeper == null ||
+                shopkeeper.getId() == null ||
+                !shopkeeper.isActive() ||
+                shopkeeper.getRole() != User.Role.SHOPKEEPER) {
             return null;
         }
 
-        if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
-            return null;
-        }
-
-        if (request.getBusinessId() == null) {
+        if (request.getBusinessId() == null ||
+                request.getBusinessId() <= 0) {
             return null;
         }
 
@@ -61,16 +61,11 @@ public class OrderService {
                 .findById(request.getBusinessId())
                 .orElse(null);
 
-        if (business == null) {
+        if (business == null || !business.isActive()) {
             return null;
         }
 
-        // 3. Inactive businesses cannot accept new orders.
-        if (!business.isActive()) {
-            return null;
-        }
-
-        // 4. Verify shopkeeper belongs to this business.
+        // 3. Verify shopkeeper belongs to this business.
         if (business.getShopkeepers() == null ||
                 business.getShopkeepers().stream()
                         .noneMatch(assignedShopkeeper ->
@@ -80,50 +75,48 @@ public class OrderService {
             return null;
         }
 
-        // 5. Validate order items.
+        // 4. Validate order items.
         if (request.getItems() == null ||
                 request.getItems().isEmpty()) {
             return null;
         }
 
-        // 6. Prepare order.
-        Order order = new Order();
+        // 5. Aggregate quantities in ascending product ID order.
+        // This ensures products are locked in a consistent order.
+        Map<Long, Integer> quantityMap = new TreeMap<>();
 
-        order.setBusiness(business);
-        order.setShopkeeper(shopkeeper);
-        order.setStatus(Order.OrderStatus.PENDING);
-
-        double totalAmount = 0.0;
-
-        // Store unique products and their combined quantities.
-        Map<Long, Product> productsMap = new LinkedHashMap<>();
-        Map<Long, Integer> quantityMap = new LinkedHashMap<>();
-
-        // 7. First pass: validate items and calculate quantities.
         for (OrderItemRequest itemRequest : request.getItems()) {
 
             if (itemRequest == null ||
                     itemRequest.getProductId() == null ||
-                    itemRequest.getQuantity() == null) {
+                    itemRequest.getProductId() <= 0 ||
+                    itemRequest.getQuantity() == null ||
+                    itemRequest.getQuantity() <= 0) {
                 return null;
             }
 
+            Long productId = itemRequest.getProductId();
             Integer quantity = itemRequest.getQuantity();
 
-            if (quantity <= 0) {
+            int existingQuantity = quantityMap.getOrDefault(productId, 0);
+
+            if (quantity > Integer.MAX_VALUE - existingQuantity) {
                 return null;
             }
+
+            quantityMap.put(productId, existingQuantity + quantity);
+        }
+
+        // 6. Lock and validate all products.
+        Map<Long, Product> productsMap = new TreeMap<>();
+
+        for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
 
             Product product = productRepository
-                    .findByIdForUpdate(itemRequest.getProductId())
+                    .findByIdForUpdate(entry.getKey())
                     .orElse(null);
 
-            if (product == null) {
-                return null;
-            }
-
-            // Inactive products cannot be ordered.
-            if (!product.isActive()) {
+            if (product == null || !product.isActive()) {
                 return null;
             }
 
@@ -142,30 +135,29 @@ public class OrderService {
             // Validate product price.
             if (product.getProductPrice() == null ||
                     !Double.isFinite(product.getProductPrice()) ||
-                    product.getProductPrice() < 0) {
+                    product.getProductPrice() <= 0) {
                 return null;
             }
 
-            Long productId = product.getId();
-
-            if (productId == null) {
+            // Validate available stock.
+            if (product.getProductStock() == null ||
+                    product.getProductStock() < 0 ||
+                    product.getProductStock() < entry.getValue()) {
                 return null;
             }
 
-            // Combine duplicate product quantities.
-            int totalQuantity = quantityMap.getOrDefault(productId, 0);
+            productsMap.put(entry.getKey(), product);
+        }
 
-            if (quantity > Integer.MAX_VALUE - totalQuantity) {
-                return null;
-            }
+        // 7. Calculate total amount using database prices.
+        double totalAmount = 0.0;
 
-            totalQuantity += quantity;
+        for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
 
-            quantityMap.put(productId, totalQuantity);
-            productsMap.put(productId, product);
+            Product product = productsMap.get(entry.getKey());
 
-            // Calculate price using database value.
-            double itemTotal = product.getProductPrice() * quantity;
+            double itemTotal =
+                    product.getProductPrice() * entry.getValue();
 
             if (!Double.isFinite(itemTotal) ||
                     !Double.isFinite(totalAmount + itemTotal)) {
@@ -173,30 +165,33 @@ public class OrderService {
             }
 
             totalAmount += itemTotal;
+        }
 
-            // Create individual order item.
+        // 8. Prepare order.
+        Order order = new Order();
+
+        order.setBusiness(business);
+        order.setShopkeeper(shopkeeper);
+        order.setStatus(Order.OrderStatus.PENDING);
+        order.setTotalAmount(totalAmount);
+
+        // 9. Create order items.
+        // Original request lines are preserved, including duplicates.
+        for (OrderItemRequest itemRequest : request.getItems()) {
+
+            Product product = productsMap.get(itemRequest.getProductId());
+
             OrderItem orderItem = new OrderItem();
 
             orderItem.setProduct(product);
-            orderItem.setQuantity(quantity);
+            orderItem.setQuantity(itemRequest.getQuantity());
             orderItem.setPrice(product.getProductPrice());
             orderItem.setOrder(order);
 
             order.getItems().add(orderItem);
         }
 
-        // 8. Second pass: validate combined stock.
-        for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
-
-            Product product = productsMap.get(entry.getKey());
-
-            if (product.getProductStock() == null ||
-                    product.getProductStock() < entry.getValue()) {
-                return null;
-            }
-        }
-
-        // 9. Third pass: deduct stock after all validations pass.
+        // 10. Deduct stock only after all validations pass.
         for (Map.Entry<Long, Integer> entry : quantityMap.entrySet()) {
 
             Product product = productsMap.get(entry.getKey());
@@ -208,9 +203,7 @@ public class OrderService {
             productRepository.save(product);
         }
 
-        // 10. Save order.
-        order.setTotalAmount(totalAmount);
-
+        // 11. Save order.
         return orderRepository.save(order);
     }
 }

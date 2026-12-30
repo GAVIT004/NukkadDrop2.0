@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.dto;
 
 import nukkaddrop_backend.entity.Business;
@@ -9,6 +10,7 @@ public class BusinessResponse {
     private String businessPhone;
     private String businessAddress;
     private String businessType;
+    private boolean active;
     private UserResponse owner;
 
     public BusinessResponse(Business business) {
@@ -17,6 +19,7 @@ public class BusinessResponse {
         this.businessPhone = business.getBusinessPhone();
         this.businessAddress = business.getBusinessAddress();
         this.businessType = business.getBusinessType();
+        this.active = business.isActive();
 
         if (business.getOwner() != null) {
             this.owner = new UserResponse(business.getOwner());
@@ -41,6 +44,10 @@ public class BusinessResponse {
 
     public String getBusinessType() {
         return businessType;
+    }
+
+    public boolean isActive() {
+        return active;
     }
 
     public UserResponse getOwner() {

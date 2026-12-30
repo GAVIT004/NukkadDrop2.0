@@ -1,5 +1,4 @@
-
-package nukkaddrop_backend.config;
+ package nukkaddrop_backend.config;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -78,10 +77,22 @@ public class SecurityConfig {
                                 "/api/users"
                         ).permitAll()
 
-                        // Only Admin can list users
+                        // Only Admin can access Admin APIs
+                        .requestMatchers(
+                                "/api/admin/**"
+                        ).hasRole("ADMIN")
+
+                        // Only Admin can list all users
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/users"
+                        ).hasRole("ADMIN")
+
+                        // Only Admin can deactivate or reactivate users
+                        .requestMatchers(
+                                HttpMethod.PUT,
+                                "/api/users/*/deactivate",
+                                "/api/users/*/reactivate"
                         ).hasRole("ADMIN")
 
                         // Only Admin can delete users
