@@ -1,6 +1,7 @@
 
 package nukkaddrop_backend.controller;
 
+import jakarta.validation.Valid;
 import nukkaddrop_backend.dto.OrderRequest;
 import nukkaddrop_backend.dto.OrderResponse;
 import nukkaddrop_backend.entity.Business;
@@ -18,6 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -40,20 +43,56 @@ public class OrderController {
         this.productRepository = productRepository;
     }
 
+    // GET AUTHENTICATED ACTIVE USER
+    private User getAuthenticatedActiveUser(Authentication authentication) {
+
+        if (authentication == null ||
+                authentication.getName() == null ||
+                authentication.getName().isBlank()) {
+            return null;
+        }
+
+        User user = userRepository
+                .findByEmail(authentication.getName())
+                .orElse(null);
+
+        if (user == null || !user.isActive()) {
+            return null;
+        }
+
+        return user;
+    }
+
+    // CHECK BUSINESS OWNERSHIP
+    private boolean ownsBusiness(Order order, User user) {
+
+        if (order == null || user == null ||
+                order.getBusiness() == null ||
+                order.getBusiness().getOwner() == null ||
+                order.getBusiness().getOwner().getId() == null ||
+                user.getId() == null) {
+            return false;
+        }
+
+        return order.getBusiness()
+                .getOwner()
+                .getId()
+                .equals(user.getId());
+    }
 
     // GET ALL ORDERS - ROLE BASED
     @Transactional(readOnly = true)
     @GetMapping
     public ResponseEntity<?> getAllOrders(Authentication authentication) {
 
-        String email = authentication.getName();
-
-        User loggedInUser = userRepository
-                .findByEmail(email)
-                .orElse(null);
+        User loggedInUser = getAuthenticatedActiveUser(authentication);
 
         if (loggedInUser == null) {
             return ResponseEntity.status(401).body("Unauthorized");
+        }
+
+        if (loggedInUser.getRole() == null) {
+            return ResponseEntity.status(403).body("Forbidden");
         }
 
         List<Order> orders;
@@ -93,7 +132,6 @@ public class OrderController {
         );
     }
 
-
     // GET ORDER BY ID
     @Transactional(readOnly = true)
     @GetMapping("/{id}")
@@ -101,15 +139,10 @@ public class OrderController {
             @PathVariable Long id,
             Authentication authentication) {
 
-        String email = authentication.getName();
-
-        User loggedInUser = userRepository
-                .findByEmail(email)
-                .orElse(null);
+        User loggedInUser = getAuthenticatedActiveUser(authentication);
 
         if (loggedInUser == null) {
-            return ResponseEntity.status(401)
-                    .body("Unauthorized");
+            return ResponseEntity.status(401).body("Unauthorized");
         }
 
         Order order = orderRepository
@@ -120,18 +153,17 @@ public class OrderController {
             return ResponseEntity.notFound().build();
         }
 
+        if (loggedInUser.getRole() == null) {
+            return ResponseEntity.status(403).body("Forbidden");
+        }
+
         if (loggedInUser.getRole() == User.Role.ADMIN) {
             return ResponseEntity.ok(new OrderResponse(order));
         }
 
         if (loggedInUser.getRole() == User.Role.BUSINESS_OWNER) {
 
-            if (order.getBusiness() != null &&
-                    order.getBusiness().getOwner() != null &&
-                    order.getBusiness().getOwner()
-                            .getId()
-                            .equals(loggedInUser.getId())) {
-
+            if (ownsBusiness(order, loggedInUser)) {
                 return ResponseEntity.ok(new OrderResponse(order));
             }
 
@@ -144,6 +176,7 @@ public class OrderController {
         if (loggedInUser.getRole() == User.Role.SHOPKEEPER) {
 
             if (order.getShopkeeper() != null &&
+                    order.getShopkeeper().getId() != null &&
                     order.getShopkeeper().getId()
                             .equals(loggedInUser.getId())) {
 
@@ -159,6 +192,7 @@ public class OrderController {
         if (loggedInUser.getRole() == User.Role.DELIVERY_PARTNER) {
 
             if (order.getDeliveryPartner() != null &&
+                    order.getDeliveryPartner().getId() != null &&
                     order.getDeliveryPartner().getId()
                             .equals(loggedInUser.getId())) {
 
@@ -171,26 +205,20 @@ public class OrderController {
                     );
         }
 
-        return ResponseEntity.status(403)
-                .body("Forbidden");
+        return ResponseEntity.status(403).body("Forbidden");
     }
 
     // CREATE ORDER
     @Transactional
     @PostMapping
     public ResponseEntity<?> createOrder(
-            @RequestBody OrderRequest request,
+            @Valid @RequestBody OrderRequest request,
             Authentication authentication) {
 
-        String email = authentication.getName();
-
-        User shopkeeper = userRepository
-                .findByEmail(email)
-                .orElse(null);
+        User shopkeeper = getAuthenticatedActiveUser(authentication);
 
         if (shopkeeper == null) {
-            return ResponseEntity.status(401)
-                    .body("Unauthorized");
+            return ResponseEntity.status(401).body("Unauthorized");
         }
 
         if (shopkeeper.getRole() != User.Role.SHOPKEEPER) {
@@ -223,15 +251,10 @@ public class OrderController {
             @RequestParam Order.OrderStatus status,
             Authentication authentication) {
 
-        String email = authentication.getName();
-
-        User loggedInUser = userRepository
-                .findByEmail(email)
-                .orElse(null);
+        User loggedInUser = getAuthenticatedActiveUser(authentication);
 
         if (loggedInUser == null) {
-            return ResponseEntity.status(401)
-                    .body("Unauthorized");
+            return ResponseEntity.status(401).body("Unauthorized");
         }
 
         if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
@@ -241,33 +264,35 @@ public class OrderController {
                     );
         }
 
+        // Lock order row to prevent concurrent status updates.
         Order order = orderRepository
-                .findById(id)
+                .findByIdForUpdate(id)
                 .orElse(null);
 
         if (order == null) {
             return ResponseEntity.notFound().build();
         }
 
-        Business business = order.getBusiness();
-
-        if (business == null) {
-            return ResponseEntity.status(400)
+        if (order.getBusiness() == null) {
+            return ResponseEntity.badRequest()
                     .body("Order is not associated with a business");
         }
 
-        if (business.getOwner() == null) {
-            return ResponseEntity.status(400)
+        if (order.getBusiness().getOwner() == null) {
+            return ResponseEntity.badRequest()
                     .body("Business does not have an owner");
         }
 
-        if (!business.getOwner().getId()
-                .equals(loggedInUser.getId())) {
-
+        if (!ownsBusiness(order, loggedInUser)) {
             return ResponseEntity.status(403)
                     .body(
                             "Forbidden - you can only update orders belonging to your own business"
                     );
+        }
+
+        if (status == null) {
+            return ResponseEntity.badRequest()
+                    .body("Order status is required");
         }
 
         Order.OrderStatus currentStatus = order.getStatus();
@@ -305,18 +330,89 @@ public class OrderController {
         // RESTORE STOCK WHEN ORDER IS CANCELLED
         if (status == Order.OrderStatus.CANCELLED) {
 
+            if (order.getItems() == null ||
+                    order.getItems().isEmpty()) {
+
+                return ResponseEntity.badRequest()
+                        .body("Unable to cancel order because it has no valid order items");
+            }
+
+            // Collect quantities by product ID in sorted order.
+            Map<Long, Long> quantitiesToRestore = new TreeMap<>();
+
             for (var item : order.getItems()) {
 
-                Product product = item.getProduct();
+                if (item == null ||
+                        item.getProduct() == null ||
+                        item.getProduct().getId() == null ||
+                        item.getQuantity() == null ||
+                        item.getQuantity() <= 0) {
 
-                if (product != null) {
-
-                    product.setProductStock(
-                            product.getProductStock() + item.getQuantity()
-                    );
-
-                    productRepository.save(product);
+                    return ResponseEntity.badRequest()
+                            .body("Unable to cancel order due to invalid order items");
                 }
+
+                Long productId = item.getProduct().getId();
+
+                long previousQuantity =
+                        quantitiesToRestore.getOrDefault(productId, 0L);
+
+                long itemQuantity = item.getQuantity().longValue();
+
+                if (previousQuantity > Long.MAX_VALUE - itemQuantity) {
+                    return ResponseEntity.badRequest()
+                            .body("Order quantity exceeds the allowed limit");
+                }
+
+                quantitiesToRestore.put(
+                        productId,
+                        previousQuantity + itemQuantity
+                );
+            }
+
+            // Lock and validate every product before changing stock.
+            Map<Long, Product> lockedProducts = new TreeMap<>();
+
+            for (var entry : quantitiesToRestore.entrySet()) {
+
+                Product product = productRepository
+                        .findByIdForUpdate(entry.getKey())
+                        .orElse(null);
+
+                if (product == null ||
+                        product.getProductStock() == null ||
+                        product.getProductStock() < 0) {
+
+                    return ResponseEntity.badRequest()
+                            .body("Unable to restore stock for a missing or invalid product");
+                }
+
+                long restoredStock =
+                        product.getProductStock().longValue() +
+                                entry.getValue();
+
+                if (restoredStock > Integer.MAX_VALUE) {
+                    return ResponseEntity.badRequest()
+                            .body("Stock restoration would exceed the maximum allowed stock");
+                }
+
+                lockedProducts.put(entry.getKey(), product);
+            }
+
+            // All products are validated and locked.
+            // Restore stock only after all validations succeed.
+            for (var entry : quantitiesToRestore.entrySet()) {
+
+                Product product = lockedProducts.get(entry.getKey());
+
+                int restoredStock = (int) (
+                        product.getProductStock().longValue() +
+                                entry.getValue()
+                );
+
+                product.setProductStock(restoredStock);
+
+                productRepository.save(product);
             }
         }
 
@@ -337,15 +433,10 @@ public class OrderController {
             @PathVariable Long deliveryPartnerId,
             Authentication authentication) {
 
-        String email = authentication.getName();
-
-        User loggedInUser = userRepository
-                .findByEmail(email)
-                .orElse(null);
+        User loggedInUser = getAuthenticatedActiveUser(authentication);
 
         if (loggedInUser == null) {
-            return ResponseEntity.status(401)
-                    .body("Unauthorized");
+            return ResponseEntity.status(401).body("Unauthorized");
         }
 
         if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
@@ -355,29 +446,26 @@ public class OrderController {
                     );
         }
 
+        // Lock order before changing delivery assignment.
         Order order = orderRepository
-                .findById(orderId)
+                .findByIdForUpdate(orderId)
                 .orElse(null);
 
         if (order == null) {
             return ResponseEntity.notFound().build();
         }
 
-        Business business = order.getBusiness();
-
-        if (business == null) {
-            return ResponseEntity.status(400)
+        if (order.getBusiness() == null) {
+            return ResponseEntity.badRequest()
                     .body("Order is not associated with a business");
         }
 
-        if (business.getOwner() == null) {
-            return ResponseEntity.status(400)
+        if (order.getBusiness().getOwner() == null) {
+            return ResponseEntity.badRequest()
                     .body("Business does not have an owner");
         }
 
-        if (!business.getOwner().getId()
-                .equals(loggedInUser.getId())) {
-
+        if (!ownsBusiness(order, loggedInUser)) {
             return ResponseEntity.status(403)
                     .body(
                             "Forbidden - you can only assign delivery partners to orders belonging to your own business"
@@ -392,7 +480,7 @@ public class OrderController {
         }
 
         User deliveryPartner = userRepository
-                .findById(deliveryPartnerId)
+                .findByIdAndActiveTrue(deliveryPartnerId)
                 .orElse(null);
 
         if (deliveryPartner == null) {
@@ -422,15 +510,10 @@ public class OrderController {
             @PathVariable Long deliveryPartnerId,
             Authentication authentication) {
 
-        String email = authentication.getName();
-
-        User loggedInUser = userRepository
-                .findByEmail(email)
-                .orElse(null);
+        User loggedInUser = getAuthenticatedActiveUser(authentication);
 
         if (loggedInUser == null) {
-            return ResponseEntity.status(401)
-                    .body("Unauthorized");
+            return ResponseEntity.status(401).body("Unauthorized");
         }
 
         if (loggedInUser.getRole() != User.Role.DELIVERY_PARTNER) {
@@ -440,8 +523,9 @@ public class OrderController {
                     );
         }
 
+        // Lock order before changing delivery status.
         Order order = orderRepository
-                .findById(orderId)
+                .findByIdForUpdate(orderId)
                 .orElse(null);
 
         if (order == null) {
@@ -455,7 +539,9 @@ public class OrderController {
                     );
         }
 
-        if (!loggedInUser.getId().equals(deliveryPartnerId)) {
+        if (loggedInUser.getId() == null ||
+                !loggedInUser.getId().equals(deliveryPartnerId)) {
+
             return ResponseEntity.status(403)
                     .body(
                             "Forbidden - you can only mark orders delivered for yourself"
@@ -463,6 +549,7 @@ public class OrderController {
         }
 
         if (order.getDeliveryPartner() == null ||
+                order.getDeliveryPartner().getId() == null ||
                 !order.getDeliveryPartner().getId()
                         .equals(loggedInUser.getId())) {
 
@@ -482,20 +569,16 @@ public class OrderController {
     }
 
     // DELETE ORDER
+    @Transactional(readOnly = true)
     @DeleteMapping("/{id}")
     public ResponseEntity<?> deleteOrder(
             @PathVariable Long id,
             Authentication authentication) {
 
-        String email = authentication.getName();
-
-        User loggedInUser = userRepository
-                .findByEmail(email)
-                .orElse(null);
+        User loggedInUser = getAuthenticatedActiveUser(authentication);
 
         if (loggedInUser == null) {
-            return ResponseEntity.status(401)
-                    .body("Unauthorized");
+            return ResponseEntity.status(401).body("Unauthorized");
         }
 
         if (loggedInUser.getRole() != User.Role.BUSINESS_OWNER) {
@@ -513,18 +596,16 @@ public class OrderController {
             return ResponseEntity.notFound().build();
         }
 
-        Business business = order.getBusiness();
+        if (order.getBusiness() == null ||
+                order.getBusiness().getOwner() == null) {
 
-        if (business == null || business.getOwner() == null) {
-            return ResponseEntity.status(400)
+            return ResponseEntity.badRequest()
                     .body(
                             "Order is not associated with a valid business owner"
                     );
         }
 
-        if (!business.getOwner().getId()
-                .equals(loggedInUser.getId())) {
-
+        if (!ownsBusiness(order, loggedInUser)) {
             return ResponseEntity.status(403)
                     .body(
                             "Forbidden - you can only manage orders belonging to your own business"

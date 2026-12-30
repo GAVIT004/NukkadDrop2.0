@@ -1,8 +1,16 @@
 package nukkaddrop_backend.dto;
 
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+
 public class OrderItemRequest {
 
+    @NotNull(message = "Product ID is required")
+    @Positive(message = "Product ID must be positive")
     private Long productId;
+
+    @NotNull(message = "Quantity is required")
+    @Positive(message = "Quantity must be greater than zero")
     private Integer quantity;
 
     public Long getProductId() {

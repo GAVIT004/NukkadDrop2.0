@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.entity;
 
 import jakarta.persistence.*;
@@ -12,23 +13,36 @@ public class Business {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Column(nullable = false, length = 150)
     private String businessName;
+
+    @Column(length = 20)
     private String businessPhone;
+
+    @Column(length = 500)
     private String businessAddress;
+
+    @Column(length = 100)
     private String businessType;
 
-    @ManyToOne
-    @JoinColumn(name = "owner_id")
+    // Business availability / soft deletion
+    @Column(nullable = false, columnDefinition = "boolean default true")
+    private boolean active = true;
+
+    // Business owner
+    @ManyToOne(optional = false)
+    @JoinColumn(name = "owner_id", nullable = false)
     private User owner;
 
+    // Associated shopkeepers
     @ManyToMany
     @JoinTable(
             name = "business_shopkeepers",
             joinColumns = @JoinColumn(name = "business_id"),
             inverseJoinColumns = @JoinColumn(name = "shopkeeper_id")
     )
-
-    private List<User>shopkeepers=new ArrayList<>();
+    private List<User> shopkeepers = new ArrayList<>();
 
     public Long getId() {
         return id;
@@ -38,7 +52,7 @@ public class Business {
         this.id = id;
     }
 
-    public String getBusinessName(){
+    public String getBusinessName() {
         return businessName;
     }
 
@@ -84,5 +98,13 @@ public class Business {
 
     public void setShopkeepers(List<User> shopkeepers) {
         this.shopkeepers = shopkeepers;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
     }
 }
