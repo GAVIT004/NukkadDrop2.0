@@ -5,8 +5,10 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+
 import nukkaddrop_backend.entity.User;
 import nukkaddrop_backend.repository.UserRepository;
+
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -41,17 +43,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             FilterChain filterChain)
             throws ServletException, IOException {
 
-        String authHeader =
-                request.getHeader(HttpHeaders.AUTHORIZATION);
+        String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
 
-        // Continue if no token is provided.
+        // Continue without authentication if no token is provided.
         if (authHeader == null || authHeader.isBlank()) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        // Validate Bearer format.
-        if (!authHeader.startsWith("Bearer ")) {
+        // Validate Bearer token format.
+        if (!authHeader.regionMatches(
+                true, 0, "Bearer ", 0, 7)) {
+
             sendUnauthorized(response);
             return;
         }
@@ -65,15 +68,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
 
-            // Validate JWT.
+            // Validate JWT signature and expiration.
             if (!jwtService.isTokenValid(token)) {
                 sendUnauthorized(response);
                 return;
             }
 
+            // Avoid replacing existing authentication.
             if (SecurityContextHolder.getContext()
                     .getAuthentication() == null) {
 
+                // Extract email from JWT.
                 String email = jwtService.extractEmail(token);
 
                 if (email == null || email.isBlank()) {
@@ -81,38 +86,34 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     return;
                 }
 
-                // Fetch the current account from the database.
+                // Fetch active user from database.
                 User user = userRepository.findByEmail(email)
                         .filter(User::isActive)
                         .orElse(null);
 
-                // Reject deleted or deactivated accounts.
-                if (user == null) {
+                // Reject inactive or deleted accounts.
+                if (user == null || user.getRole() == null) {
                     sendUnauthorized(response);
                     return;
                 }
 
-                // Use the current database role, not the JWT role.
-                User.Role userRole = user.getRole();
-
-                if (userRole == null) {
-                    sendUnauthorized(response);
-                    return;
-                }
-
+                // Use current database role.
                 SimpleGrantedAuthority authority =
                         new SimpleGrantedAuthority(
-                                "ROLE_" + userRole.name());
+                                "ROLE_" + user.getRole().name()
+                        );
 
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(
                                 email,
                                 null,
-                                Collections.singletonList(authority));
+                                Collections.singletonList(authority)
+                        );
 
                 authentication.setDetails(
                         new WebAuthenticationDetailsSource()
-                                .buildDetails(request));
+                                .buildDetails(request)
+                );
 
                 SecurityContext context =
                         SecurityContextHolder.createEmptyContext();
@@ -122,7 +123,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 SecurityContextHolder.setContext(context);
             }
 
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
 
             SecurityContextHolder.clearContext();
 
@@ -133,12 +134,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    // SEND UNAUTHORIZED RESPONSE
     private void sendUnauthorized(
             HttpServletResponse response) throws IOException {
 
         SecurityContextHolder.clearContext();
 
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 
         response.getWriter().write(

@@ -2,6 +2,7 @@
 package nukkaddrop_backend.security;
 
 import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,6 +17,7 @@ public class JwtService {
 
     private final SecretKey key;
     private final long expirationTime;
+    private final JwtParser jwtParser;
 
     public JwtService(
             @Value("${jwt.secret}") String secret,
@@ -33,24 +35,46 @@ public class JwtService {
 
         if (decodedSecret.length < 32) {
             throw new IllegalArgumentException(
-                    "JWT secret must contain at least 32 bytes"
+                    "JWT secret must contain at least 32 bytes for HS256"
+            );
+        }
+
+        if (expirationTime <= 0) {
+            throw new IllegalArgumentException(
+                    "JWT expiration time must be greater than zero"
             );
         }
 
         this.key = Keys.hmacShaKeyFor(decodedSecret);
         this.expirationTime = expirationTime;
+
+        this.jwtParser = Jwts.parser()
+                .verifyWith(this.key)
+                .build();
     }
 
     // GENERATE TOKEN
     public String generateToken(String email, String role) {
 
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Email cannot be null or empty"
+            );
+        }
+
+        if (role == null || role.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Role cannot be null or empty"
+            );
+        }
+
+        long currentTime = System.currentTimeMillis();
+
         return Jwts.builder()
                 .subject(email)
                 .claim("role", role)
-                .issuedAt(new Date())
-                .expiration(
-                        new Date(System.currentTimeMillis() + expirationTime)
-                )
+                .issuedAt(new Date(currentTime))
+                .expiration(new Date(currentTime + expirationTime))
                 .signWith(key)
                 .compact();
     }
@@ -58,9 +82,7 @@ public class JwtService {
     // EXTRACT EMAIL
     public String extractEmail(String token) {
 
-        return Jwts.parser()
-                .verifyWith(key)
-                .build()
+        return jwtParser
                 .parseSignedClaims(token)
                 .getPayload()
                 .getSubject();
@@ -69,9 +91,7 @@ public class JwtService {
     // EXTRACT ROLE
     public String extractRole(String token) {
 
-        return Jwts.parser()
-                .verifyWith(key)
-                .build()
+        return jwtParser
                 .parseSignedClaims(token)
                 .getPayload()
                 .get("role", String.class);
@@ -80,12 +100,12 @@ public class JwtService {
     // VALIDATE TOKEN
     public boolean isTokenValid(String token) {
 
-        try {
-            Jwts.parser()
-                    .verifyWith(key)
-                    .build()
-                    .parseSignedClaims(token);
+        if (token == null || token.isBlank()) {
+            return false;
+        }
 
+        try {
+            jwtParser.parseSignedClaims(token);
             return true;
 
         } catch (JwtException | IllegalArgumentException e) {
