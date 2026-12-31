@@ -82,7 +82,6 @@ public class OrderService {
         }
 
         // 5. Aggregate quantities in ascending product ID order.
-        // This ensures products are locked in a consistent order.
         Map<Long, Integer> quantityMap = new TreeMap<>();
 
         for (OrderItemRequest itemRequest : request.getItems()) {
@@ -120,26 +119,22 @@ public class OrderService {
                 return null;
             }
 
-            // Product must belong to the selected business.
             if (product.getBusiness() == null ||
                     product.getBusiness().getId() == null ||
                     !product.getBusiness().getId().equals(business.getId())) {
                 return null;
             }
 
-            // Product's business must also be active.
             if (!product.getBusiness().isActive()) {
                 return null;
             }
 
-            // Validate product price.
             if (product.getProductPrice() == null ||
                     !Double.isFinite(product.getProductPrice()) ||
                     product.getProductPrice() <= 0) {
                 return null;
             }
 
-            // Validate available stock.
             if (product.getProductStock() == null ||
                     product.getProductStock() < 0 ||
                     product.getProductStock() < entry.getValue()) {
@@ -175,8 +170,12 @@ public class OrderService {
         order.setStatus(Order.OrderStatus.PENDING);
         order.setTotalAmount(totalAmount);
 
+        // Save the Shopkeeper's delivery address.
+        order.setDeliveryAddress(
+                request.getDeliveryAddress().trim()
+        );
+
         // 9. Create order items.
-        // Original request lines are preserved, including duplicates.
         for (OrderItemRequest itemRequest : request.getItems()) {
 
             Product product = productsMap.get(itemRequest.getProductId());

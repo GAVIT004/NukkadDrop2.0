@@ -1,4 +1,5 @@
- package nukkaddrop_backend.config;
+
+package nukkaddrop_backend.config;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -8,6 +9,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -25,16 +27,18 @@ public class SecurityConfig {
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter) {
+
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
     }
 
+    // PASSWORD ENCODER
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
 
-    // Disable automatic servlet registration.
-    // JWT filter will run only inside Spring Security.
+    // DISABLE AUTOMATIC SERVLET FILTER REGISTRATION
+    // JWT filter runs only inside Spring Security.
     @Bean
     public FilterRegistrationBean<JwtAuthenticationFilter>
     jwtAuthenticationFilterRegistration() {
@@ -48,70 +52,79 @@ public class SecurityConfig {
         return registration;
     }
 
+    // SECURITY FILTER CHAIN
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http) throws Exception {
 
         http
+
+                // Disable CSRF for stateless REST APIs.
                 .csrf(AbstractHttpConfigurer::disable)
+
+                // Disable default authentication mechanisms.
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
 
+                // JWT-based stateless authentication.
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS
                         )
                 )
 
+                // AUTHORIZATION RULES
                 .authorizeHttpRequests(auth -> auth
 
-                        // Public login
+                        // PUBLIC LOGIN
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/auth/login"
                         ).permitAll()
 
-                        // Public registration
+                        // PUBLIC USER REGISTRATION
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/users"
                         ).permitAll()
 
-                        // Only Admin can access Admin APIs
+                        // ADMIN APIs
                         .requestMatchers(
                                 "/api/admin/**"
                         ).hasRole("ADMIN")
 
-                        // Only Admin can list all users
+                        // ONLY ADMIN CAN VIEW ALL USERS
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/users"
                         ).hasRole("ADMIN")
 
-                        // Only Admin can deactivate or reactivate users
+                        // ONLY ADMIN CAN DEACTIVATE OR REACTIVATE USERS
                         .requestMatchers(
                                 HttpMethod.PUT,
                                 "/api/users/*/deactivate",
                                 "/api/users/*/reactivate"
                         ).hasRole("ADMIN")
 
-                        // Only Admin can delete users
+                        // ONLY ADMIN CAN DELETE USERS
                         .requestMatchers(
                                 HttpMethod.DELETE,
                                 "/api/users/**"
                         ).hasRole("ADMIN")
 
-                        // Other user endpoints require authentication
+                        // REMAINING USER ENDPOINTS REQUIRE AUTHENTICATION
                         .requestMatchers(
                                 "/api/users/**"
                         ).authenticated()
 
-                        // All remaining endpoints require authentication
+                        // ALL OTHER ENDPOINTS REQUIRE AUTHENTICATION
                         .anyRequest().authenticated()
                 )
 
+                // EXCEPTION HANDLING
                 .exceptionHandling(exception -> exception
 
+                        // 401 UNAUTHORIZED
                         .authenticationEntryPoint(
                                 (request, response, authException) -> {
 
@@ -119,7 +132,9 @@ public class SecurityConfig {
                                             HttpServletResponse.SC_UNAUTHORIZED
                                     );
 
-                                    response.setContentType("application/json");
+                                    response.setContentType(
+                                            MediaType.APPLICATION_JSON_VALUE
+                                    );
 
                                     response.getWriter().write(
                                             "{\"error\":\"Unauthorized - JWT token required\"}"
@@ -127,6 +142,7 @@ public class SecurityConfig {
                                 }
                         )
 
+                        // 403 FORBIDDEN
                         .accessDeniedHandler(
                                 (request, response, accessDeniedException) -> {
 
@@ -134,7 +150,9 @@ public class SecurityConfig {
                                             HttpServletResponse.SC_FORBIDDEN
                                     );
 
-                                    response.setContentType("application/json");
+                                    response.setContentType(
+                                            MediaType.APPLICATION_JSON_VALUE
+                                    );
 
                                     response.getWriter().write(
                                             "{\"error\":\"Forbidden - insufficient permissions\"}"
@@ -143,6 +161,7 @@ public class SecurityConfig {
                         )
                 )
 
+                // REGISTER JWT FILTER BEFORE USERNAME/PASSWORD FILTER
                 .addFilterBefore(
                         jwtAuthenticationFilter,
                         UsernamePasswordAuthenticationFilter.class

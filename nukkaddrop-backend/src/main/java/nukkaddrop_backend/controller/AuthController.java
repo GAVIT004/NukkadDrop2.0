@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.controller;
 
 import nukkaddrop_backend.dto.LoginRequest;
@@ -20,30 +21,43 @@ public class AuthController {
         this.authService = authService;
     }
 
+    // USER LOGIN
     @PostMapping("/login")
     public ResponseEntity<?> login(
-            @RequestBody LoginRequest request) {
+            @RequestBody(required = false) LoginRequest request) {
 
-        if (request.getEmail() == null ||
-                request.getPassword() == null) {
+        // Validate request body.
+        if (request == null
+                || request.getEmail() == null
+                || request.getEmail().isBlank()
+                || request.getPassword() == null
+                || request.getPassword().isBlank()) {
+
             return ResponseEntity.badRequest()
                     .body("Email and password are required");
         }
 
+        // Authenticate user.
         User user = authService.authenticate(
                 request.getEmail(),
                 request.getPassword()
         );
 
+        // Reject invalid credentials.
         if (user == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body("Invalid email or password");
         }
 
+        // Generate JWT token.
         String token = authService.generateToken(user);
 
-        return ResponseEntity.ok(
-                new LoginResponse(token, new UserResponse(user))
+        // Return login response.
+        LoginResponse response = new LoginResponse(
+                token,
+                new UserResponse(user)
         );
+
+        return ResponseEntity.ok(response);
     }
 }
