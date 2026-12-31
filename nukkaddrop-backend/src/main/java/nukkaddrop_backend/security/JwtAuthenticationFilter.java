@@ -45,13 +45,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
 
-        // Continue without authentication if no token is provided.
         if (authHeader == null || authHeader.isBlank()) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        // Validate Bearer token format.
         if (!authHeader.regionMatches(
                 true, 0, "Bearer ", 0, 7)) {
 
@@ -68,17 +66,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
 
-            // Validate JWT signature and expiration.
             if (!jwtService.isTokenValid(token)) {
                 sendUnauthorized(response);
                 return;
             }
 
-            // Avoid replacing existing authentication.
             if (SecurityContextHolder.getContext()
                     .getAuthentication() == null) {
 
-                // Extract email from JWT.
                 String email = jwtService.extractEmail(token);
 
                 if (email == null || email.isBlank()) {
@@ -86,18 +81,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     return;
                 }
 
-                // Fetch active user from database.
+                Integer tokenVersion =
+                        jwtService.extractTokenVersion(token);
+
+                if (tokenVersion == null) {
+                    sendUnauthorized(response);
+                    return;
+                }
+
                 User user = userRepository.findByEmail(email)
                         .filter(User::isActive)
                         .orElse(null);
 
-                // Reject inactive or deleted accounts.
                 if (user == null || user.getRole() == null) {
                     sendUnauthorized(response);
                     return;
                 }
 
-                // Use current database role.
+                // Reject tokens issued before a security change.
+                if (tokenVersion != user.getTokenVersion()) {
+                    sendUnauthorized(response);
+                    return;
+                }
+
                 SimpleGrantedAuthority authority =
                         new SimpleGrantedAuthority(
                                 "ROLE_" + user.getRole().name()
@@ -105,7 +111,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(
-                                email,
+                                user.getEmail(),
                                 null,
                                 Collections.singletonList(authority)
                         );
@@ -145,7 +151,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 
         response.getWriter().write(
-                "{\"error\":\"Unauthorized - Invalid or expired JWT token\"}"
+                "{\"error\":\"Unauthorized - Invalid, expired or revoked JWT token\"}"
         );
     }
 }
