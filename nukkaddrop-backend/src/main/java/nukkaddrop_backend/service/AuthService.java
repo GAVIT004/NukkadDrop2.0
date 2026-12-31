@@ -8,6 +8,8 @@ import nukkaddrop_backend.security.JwtService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.util.Locale;
+
 @Service
 public class AuthService {
 
@@ -28,30 +30,25 @@ public class AuthService {
     // AUTHENTICATE USER
     public User authenticate(String email, String password) {
 
-        // Validate input.
         if (email == null || email.isBlank()
                 || password == null || password.isBlank()) {
             return null;
         }
 
-        // Normalize email.
-        String normalizedEmail = email.trim();
+        String normalizedEmail =
+                email.trim().toLowerCase(Locale.ROOT);
 
-        // Find user by email.
         User user = userRepository.findByEmail(normalizedEmail)
                 .orElse(null);
 
-        // Reject missing or inactive accounts.
         if (user == null || !user.isActive()) {
             return null;
         }
 
-        // Reject accounts without a password hash or role.
         if (user.getPassword() == null || user.getRole() == null) {
             return null;
         }
 
-        // Verify password using BCrypt.
         if (!passwordEncoder.matches(
                 password,
                 user.getPassword())) {
@@ -84,8 +81,9 @@ public class AuthService {
         }
 
         return jwtService.generateToken(
-                user.getEmail(),
-                user.getRole().name()
+                user.getEmail().trim().toLowerCase(Locale.ROOT),
+                user.getRole().name(),
+                user.getTokenVersion()
         );
     }
 }

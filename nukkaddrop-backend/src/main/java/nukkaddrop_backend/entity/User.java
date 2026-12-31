@@ -1,3 +1,4 @@
+
 package nukkaddrop_backend.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -17,6 +18,7 @@ public class User {
 
     private String name;
 
+    @Column(nullable = false, unique = true)
     private String email;
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
@@ -31,6 +33,9 @@ public class User {
 
     @Column(nullable = false, columnDefinition = "boolean default true")
     private boolean active = true;
+
+    @Column(nullable = false, columnDefinition = "integer default 0")
+    private int tokenVersion = 0;
 
     public enum Role {
         BUSINESS_OWNER,
@@ -93,5 +98,13 @@ public class User {
 
     public void setActive(boolean active) {
         this.active = active;
+    }
+
+    public int getTokenVersion() {
+        return tokenVersion;
+    }
+
+    public void setTokenVersion(int tokenVersion) {
+        this.tokenVersion = tokenVersion;
     }
 }

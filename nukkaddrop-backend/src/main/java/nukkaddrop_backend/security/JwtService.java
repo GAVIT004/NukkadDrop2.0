@@ -54,7 +54,10 @@ public class JwtService {
     }
 
     // GENERATE TOKEN
-    public String generateToken(String email, String role) {
+    public String generateToken(
+            String email,
+            String role,
+            int tokenVersion) {
 
         if (email == null || email.isBlank()) {
             throw new IllegalArgumentException(
@@ -68,11 +71,18 @@ public class JwtService {
             );
         }
 
+        if (tokenVersion < 0) {
+            throw new IllegalArgumentException(
+                    "Token version cannot be negative"
+            );
+        }
+
         long currentTime = System.currentTimeMillis();
 
         return Jwts.builder()
                 .subject(email)
                 .claim("role", role)
+                .claim("tokenVersion", tokenVersion)
                 .issuedAt(new Date(currentTime))
                 .expiration(new Date(currentTime + expirationTime))
                 .signWith(key)
@@ -95,6 +105,21 @@ public class JwtService {
                 .parseSignedClaims(token)
                 .getPayload()
                 .get("role", String.class);
+    }
+
+    // EXTRACT TOKEN VERSION
+    public Integer extractTokenVersion(String token) {
+
+        Object version = jwtParser
+                .parseSignedClaims(token)
+                .getPayload()
+                .get("tokenVersion");
+
+        if (!(version instanceof Number)) {
+            return null;
+        }
+
+        return ((Number) version).intValue();
     }
 
     // VALIDATE TOKEN

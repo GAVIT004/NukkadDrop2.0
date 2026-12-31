@@ -14,6 +14,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Locale;
 
 @RestController
 @RequestMapping("/api/users")
@@ -65,7 +66,7 @@ public class UserController {
 
         String email = request.getEmail()
                 .trim()
-                .toLowerCase();
+                .toLowerCase(Locale.ROOT);
 
         if (userRepository.findByEmail(email).isPresent()) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
@@ -132,7 +133,7 @@ public class UserController {
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
-    // Users can update their own profile, but not their role or status.
+    // Users can update their own profile.
     @PutMapping("/{id}")
     public ResponseEntity<?> updateUser(
             @PathVariable Long id,
@@ -149,6 +150,8 @@ public class UserController {
                         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                                 .body("You can only update your own profile");
                     }
+
+                    boolean invalidateTokens = false;
 
                     if (request.getName() != null) {
 
@@ -169,16 +172,18 @@ public class UserController {
 
                         String newEmail = request.getEmail()
                                 .trim()
-                                .toLowerCase();
+                                .toLowerCase(Locale.ROOT);
 
-                        if (!newEmail.equalsIgnoreCase(user.getEmail()) &&
-                                userRepository.findByEmail(newEmail).isPresent()) {
+                        if (!newEmail.equalsIgnoreCase(user.getEmail())) {
 
-                            return ResponseEntity.status(HttpStatus.CONFLICT)
-                                    .body("Email is already registered");
+                            if (userRepository.findByEmail(newEmail).isPresent()) {
+                                return ResponseEntity.status(HttpStatus.CONFLICT)
+                                        .body("Email is already registered");
+                            }
+
+                            user.setEmail(newEmail);
+                            invalidateTokens = true;
                         }
-
-                        user.setEmail(newEmail);
                     }
 
                     if (request.getPassword() != null &&
@@ -193,6 +198,12 @@ public class UserController {
                                 passwordEncoder.encode(
                                         request.getPassword())
                         );
+
+                        invalidateTokens = true;
+                    }
+
+                    if (invalidateTokens) {
+                        user.setTokenVersion(user.getTokenVersion() + 1);
                     }
 
                     User updatedUser = userRepository.save(user);
@@ -225,7 +236,6 @@ public class UserController {
                     .body("User is already inactive");
         }
 
-        // Prevent an Admin from deactivating their own account.
         if (user.getEmail().equalsIgnoreCase(
                 authentication.getName())) {
 
@@ -233,7 +243,6 @@ public class UserController {
                     .body("You cannot deactivate your own account");
         }
 
-        // Never deactivate the last active Admin.
         if (user.getRole() == User.Role.ADMIN &&
                 userRepository.countByRoleAndActiveTrue(
                         User.Role.ADMIN) <= 1) {
@@ -242,6 +251,8 @@ public class UserController {
                     .body("Cannot deactivate the last active Admin");
         }
 
+        // Revoke all previously issued tokens.
+        user.setTokenVersion(user.getTokenVersion() + 1);
         user.setActive(false);
 
         User savedUser = userRepository.save(user);
@@ -279,7 +290,7 @@ public class UserController {
     }
 
     // Keep the old DELETE endpoint for compatibility.
-    // It now performs soft deactivation instead of physical deletion.
+    // It performs soft deactivation instead of physical deletion.
     @DeleteMapping("/{id}")
     public ResponseEntity<?> deleteUser(
             @PathVariable Long id,
