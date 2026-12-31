@@ -20,6 +20,9 @@ public class Order {
     @Enumerated(EnumType.STRING)
     private OrderStatus status;
 
+    @Column(length = 500)
+    private String deliveryAddress;
+
     @ManyToOne
     @JoinColumn(name = "shopkeeper_id")
     private User shopkeeper;
@@ -64,6 +67,14 @@ public class Order {
 
     public void setStatus(OrderStatus status) {
         this.status = status;
+    }
+
+    public String getDeliveryAddress() {
+        return deliveryAddress;
+    }
+
+    public void setDeliveryAddress(String deliveryAddress) {
+        this.deliveryAddress = deliveryAddress;
     }
 
     public User getShopkeeper() {

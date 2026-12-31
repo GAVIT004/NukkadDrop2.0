@@ -120,4 +120,11 @@ public class Delivery {
         FAILED,
         CANCELLED
     }
+
+    @PrePersist
+    protected void onCreate() {
+        if (status == null) {
+            status = DeliveryStatus.PENDING;
+        }
+    }
 }

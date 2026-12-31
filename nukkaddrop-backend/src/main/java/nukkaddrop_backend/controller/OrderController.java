@@ -4,13 +4,13 @@ package nukkaddrop_backend.controller;
 import jakarta.validation.Valid;
 import nukkaddrop_backend.dto.OrderRequest;
 import nukkaddrop_backend.dto.OrderResponse;
-import nukkaddrop_backend.entity.Business;
 import nukkaddrop_backend.entity.Order;
 import nukkaddrop_backend.entity.Product;
 import nukkaddrop_backend.entity.User;
 import nukkaddrop_backend.repository.OrderRepository;
 import nukkaddrop_backend.repository.ProductRepository;
 import nukkaddrop_backend.repository.UserRepository;
+import nukkaddrop_backend.service.DeliveryService;
 import nukkaddrop_backend.service.OrderService;
 
 import org.springframework.http.ResponseEntity;
@@ -28,17 +28,20 @@ public class OrderController {
 
     private final OrderRepository orderRepository;
     private final OrderService orderService;
+    private final DeliveryService deliveryService;
     private final UserRepository userRepository;
     private final ProductRepository productRepository;
 
     public OrderController(
             OrderRepository orderRepository,
             OrderService orderService,
+            DeliveryService deliveryService,
             UserRepository userRepository,
             ProductRepository productRepository) {
 
         this.orderRepository = orderRepository;
         this.orderService = orderService;
+        this.deliveryService = deliveryService;
         this.userRepository = userRepository;
         this.productRepository = productRepository;
     }
@@ -497,10 +500,14 @@ public class OrderController {
 
         Order savedOrder = orderRepository.save(order);
 
+        // Automatically create/update the corresponding Delivery record.
+        deliveryService.assignDelivery(savedOrder);
+
         return ResponseEntity.ok(
                 new OrderResponse(savedOrder)
         );
     }
+
 
     // MARK ORDER DELIVERED
     @Transactional
@@ -559,6 +566,24 @@ public class OrderController {
                     );
         }
 
+        // Delivery must be IN_TRANSIT before order completion.
+        if (order.getDelivery() == null) {
+            return ResponseEntity.badRequest()
+                    .body("Delivery record not found for this order");
+        }
+
+        if (order.getDelivery().getStatus() !=
+                nukkaddrop_backend.entity.Delivery.DeliveryStatus.IN_TRANSIT) {
+
+            return ResponseEntity.badRequest()
+                    .body(
+                            "Delivery must be IN_TRANSIT before marking the order delivered"
+                    );
+        }
+
+        // Update both records in the same transaction.
+        deliveryService.markDelivered(order);
+
         order.setStatus(Order.OrderStatus.DELIVERED);
 
         Order savedOrder = orderRepository.save(order);
@@ -567,6 +592,7 @@ public class OrderController {
                 new OrderResponse(savedOrder)
         );
     }
+
 
     // DELETE ORDER
     @Transactional(readOnly = true)
